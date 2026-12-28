@@ -48,6 +48,11 @@ def main():
             pub.publish(msg)
             pixels = np.frombuffer(raw.data, np.uint8).reshape(raw.height, raw.step)
             view = pixels[:, :raw.width*3].reshape(raw.height, raw.width, 3)
+            if count == 0:
+                # Set the initial size once so later frames respect manual resizing.
+                scale = min(1.0, 800 / raw.width, 600 / raw.height)
+                cv2.namedWindow(title, cv2.WINDOW_NORMAL | cv2.WINDOW_GUI_NORMAL)
+                cv2.resizeWindow(title, round(raw.width * scale), round(raw.height * scale))
             cv2.imshow(title, cv2.cvtColor(view, cv2.COLOR_RGB2BGR) if encoding == "rgb8" else view)
             count += 1
             if count == 1:
