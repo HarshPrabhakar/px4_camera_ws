@@ -181,3 +181,48 @@ with ros2 topic hz /camera/image_raw and ros2 topic hz /camera/yolo/image.
 Use ros2 topic info to check that each has one publisher. The preview rate
 measures processing, while topic hz measures received frames. A subscriber
 may miss frames with best-effort delivery.
+
+## ByteTrack IDs and camera-rate video
+
+Run one detector at a time. For a single window, quit both old camera
+windows with Q, leave Gazebo running and launch from the workspace root.
+
+```bash
+./scripts/detect.sh --track --source gazebo --publish-raw --device gpu
+```
+
+This command owns both /camera/image_raw and /camera/yolo/image.
+If view.sh is already publishing raw frames, omit --publish-raw or use
+`./scripts/detect.sh --track --device gpu` to read that ROS topic.
+Without --track the original synchronous detector still runs. Use
+--headless to publish without a preview. Q or Ctrl+C stops tracking.
+
+The tracker uses the existing system Python, OpenCV and python3-scipy.
+On a new machine, use the GPU setup section first. A CPU fallback is
+available with --device auto. For ROS input use timestamped camera images.
+
+- tracking.py copies the newest unannotated frame to one shared buffer
+  when the YOLO worker is free. It sends only timing and boxes over a pipe.
+  The preview may briefly say Start while the model loads.
+- bytetrack.py implements a class-aware adaptation of the
+  [ByteTrack paper](https://arxiv.org/abs/2110.06864). A Kalman filter
+  predicts motion. Global assignment pairs tracks with strong boxes using
+  overlap and score. A second pass matches remaining active tracks to weaker
+  boxes down to 0.10. Only strong detections can create IDs. After the first detection pass, new tracks need two strong observations before display. The default
+  strong threshold is 0.50. Cars and trucks share a vehicle category.
+- detector.py draws session IDs and per-frame counts. FPS counts camera
+  frames processed per wall second. YOLO Hz counts completed detector updates.
+  Each intervening camera frame uses predicted box positions. No duplicate
+  frames are generated. Published images retain source dimensions and stamps.
+
+Predictions stop after 0.35 simulation seconds without a measurement.
+An unmatched track disappears from view but can recover its ID within one
+simulation second. Fast turns, overlapping targets and long gaps can cause
+ID changes. Restarting tracking resets numbering. IDs are visual track
+labels, independent of Gazebo model names. They are drawn into the image.
+
+For low FPS check the incoming stream and whether another detector is running.
+Use `ros2 topic info /camera/image_raw` and `ros2 topic info /camera/yolo/image`
+to check for duplicate publishers. With scripts/env.sh sourced, measure
+delivery using `ros2 topic hz /camera/yolo/image`. A 30 Hz camera caps the
+rate of distinct video frames at about 30 FPS even with a faster tracker.
