@@ -150,3 +150,34 @@ check delivery. The overlay is independent of Gazebo's simulation clock.
 Backend references
 - https://github.com/Tencent/ncnn/wiki/FAQ-ncnn-vulkan
 - https://github.com/pnnx/pnnx
+
+## Camera throughput and preview
+
+For separate raw and annotated streams, keep the two original commands in
+different terminals. Restart both processes after updates.
+
+- ./scripts/view.sh runs the full-rate Gazebo bridge with a raw preview.
+  Add --headless to skip that preview. Ctrl+C stops the bridge.
+- ./scripts/detect.sh --device gpu reads /camera/image_raw and publishes
+  /camera/yolo/image. The status strip reports processed FPS, native size,
+  backend, people and vehicles detected in that frame. Counts vary with view.
+
+camera.py wakes the reader on arrival and keeps only the newest Gazebo frame.
+Both publishers skip copying image data for topics without subscribers.
+The launchers source scripts/camera_env.sh to apply config/camera_fastdds.xml
+only to these ROS processes. Fast DDS uses 64 MiB of shared memory per
+participant plus UDPv4. Existing custom DDS profiles take precedence.
+Set PX4_CAMERA_SHM=0 before each launch to use the previous DDS defaults.
+Check available space with df -h /dev/shm if the profile fails.
+
+For a single window without a separate bridge, stop both programs and run
+`./scripts/detect.sh --source gazebo --publish-raw --device gpu`. This reads
+Gazebo directly and publishes both ROS images for each processed frame.
+Raw delivery in this mode is limited by detector speed. Do not run view.sh
+at the same time as --publish-raw. Omit --publish-raw for YOLO output only.
+
+After sourcing scripts/env.sh, measure the two topics in separate terminals
+with ros2 topic hz /camera/image_raw and ros2 topic hz /camera/yolo/image.
+Use ros2 topic info to check that each has one publisher. The preview rate
+measures processing, while topic hz measures received frames. A subscriber
+may miss frames with best-effort delivery.
