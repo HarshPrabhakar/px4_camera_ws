@@ -17,10 +17,10 @@ from .yolo import Yolo
 TITLE = 'YOLOX | X500 | Q to quit'
 
 
-def bgr_image(msg):
+def bgr_image(msg, pixels=None):
     if msg.encoding not in ('rgb8', 'bgr8'):
         raise ValueError(f'Unsupported camera encoding: {msg.encoding}')
-    rows = np.frombuffer(msg.data, np.uint8).reshape(msg.height, msg.step)
+    rows = np.frombuffer(msg.data if pixels is None else pixels, np.uint8).reshape(msg.height, msg.step)
     pixels = rows[:, :msg.width * 3].reshape(msg.height, msg.width, 3)
     return cv2.cvtColor(pixels, cv2.COLOR_RGB2BGR) if msg.encoding == 'rgb8' else pixels.copy()
 
@@ -49,28 +49,35 @@ def annotate(image, detections, fps=0.0, backend='CPU'):
         color = (130, 245, 65) if label == 'person' else (0, 190, 255)
         cv2.rectangle(image, (x, y), (right, bottom), color, 2)
         text = f'{label} {score:.0%}'
-        width = cv2.getTextSize(text, 0, .55, 2)[0][0] + 10
-        left = max(0, min(x, image.shape[1] - width))
+        label_width = cv2.getTextSize(text, 0, .55, 2)[0][0] + 10
+        left = max(0, min(x, width - label_width))
         top = bottom if label == "person" and bottom + 25 < image.shape[0] else max(0, y - 26)
-        cv2.rectangle(image, (left, top), (left + width, top + 24), color, -1)
+        cv2.rectangle(image, (left, top), (left + label_width, top + 24), color, -1)
         cv2.putText(image, text, (left + 5, top + 18), 0, .55, (15, 20, 25), 2, cv2.LINE_AA)
     # Draw the status strip last, above any boxes at the upper edge.
-    scale = min(0.85, width / 1100)
-    text_width = cv2.getTextSize(summary, 0, scale, 2)[0][0]
-    cv2.rectangle(image, (12, 12), (text_width + 40, 60), (32, 27, 20), -1)
-    cv2.putText(image, summary, (26, 45), 0, scale, (255, 255, 255), 2, cv2.LINE_AA)
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    unit_width = cv2.getTextSize(summary, font, 1, 2)[0][0]
+    scale = min(1.25, (width - 56) / unit_width)
+    (tw, th), baseline = cv2.getTextSize(summary, font, scale, 2)
+    cv2.rectangle(image, (10, 10), (tw + 42, 38 + th + baseline), (32, 27, 20), -1)
+    cv2.putText(image, summary, (26, 24 + th), font, scale, (255, 255, 255), 2, cv2.LINE_AA)
     return summary
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('model')
+    parser.add_argument('--source', choices=['ros', 'gazebo'], default='ros')
+    parser.add_argument('--publish-raw', action='store_true',
+                        help='Also bridge the selected Gazebo frames to /camera/image_raw')
     parser.add_argument('--device', choices=['auto', 'gpu', 'cpu'], default='auto')
     parser.add_argument('--confidence', type=float, default=.50)
     parser.add_argument('--headless', action='store_true', help='Publish without a window')
     args = parser.parse_args(rclpy.utilities.remove_ros_args()[1:])
     if not 0 < args.confidence <= 1:
         parser.error('confidence must be above 0 and at most 1')
+    if args.publish_raw and args.source != 'gazebo':
+        parser.error('--publish-raw needs --source gazebo')
     cv2.setNumThreads(4)
     model = Yolo(args.model, args.device)
     rate = FrameRate()
@@ -91,15 +98,16 @@ def main():
     signal.signal(signal.SIGINT, request_stop)
     signal.signal(signal.SIGTERM, request_stop)
 
-    def process(msg):
+    def process(msg, pixels=None):
         nonlocal last_frame, last_report, opened
-        image = bgr_image(msg)
+        image = bgr_image(msg, pixels)
         detections = model.detect(image, args.confidence)
         summary = annotate(image, detections, rate.update(time.monotonic()), model.backend)
-        result = Image(header=msg.header, width=msg.width, height=msg.height,
-                       encoding='bgr8', step=msg.width * 3)
-        result.data.frombytes(image.tobytes())
-        output.publish(result)
+        if output.get_subscription_count():
+            result = Image(header=msg.header, width=msg.width, height=msg.height,
+                           encoding='bgr8', step=msg.width * 3)
+            result.data.frombytes(memoryview(image).cast('B'))
+            output.publish(result)
         last_frame = time.monotonic()
         if last_frame - last_report >= 2:
             node.get_logger().info(summary)
@@ -111,20 +119,42 @@ def main():
                 opened = True
             cv2.imshow(TITLE, image)
 
-    node.create_subscription(Image, '/camera/image_raw', process, qos)
-    node.get_logger().info('/camera/image_raw -> YOLOX-S -> /camera/yolo/image')
+    camera = None
+    raw_pub = None
     try:
+        if args.source == 'gazebo':
+            from .camera import Camera, camera_message
+            camera = Camera()
+            if args.publish_raw:
+                raw_pub = node.create_publisher(Image, '/camera/image_raw', qos)
+            source = camera.topic
+        else:
+            sub = node.create_subscription(Image, '/camera/image_raw', process, qos)
+            source = sub.topic_name
+        node.get_logger().info(f'{source} -> YOLOX-S -> {output.topic_name}')
         while not stopping and rclpy.ok():
-            rclpy.spin_once(node, timeout_sec=.05)
+            if camera is None:
+                rclpy.spin_once(node, timeout_sec=.05)
+            else:
+                raw = camera.read()
+                if raw is not None:
+                    pixels = raw.data
+                    publish = raw_pub is not None and raw_pub.get_subscription_count() > 0
+                    msg = camera_message(raw, pixels, publish)
+                    if publish:
+                        raw_pub.publish(msg)
+                    process(msg, pixels)
             if opened and (cv2.waitKey(1) & 255 in (27, ord('q')) or
                            cv2.getWindowProperty(TITLE, cv2.WND_PROP_VISIBLE) < 1):
                 break
             if time.monotonic() - last_frame > 5:
-                node.get_logger().warning('Waiting for /camera/image_raw. Start ./scripts/view.sh')
+                node.get_logger().warning(f'Waiting for {source}')
                 last_frame = time.monotonic()
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
+        if camera is not None:
+            camera.close()
         if opened:
             cv2.destroyAllWindows()
         node.destroy_node()
