@@ -33,11 +33,11 @@ def prepare(directory):
     os.environ['GZ_PARTITION'] = 'stereo_check_' + uuid.uuid4().hex
 
 
-def verify(server=None, name=MODEL + "_0", timeout=45):
+def verify(server=None, name=MODEL + "_0", timeout=45, prefix=""):
     from gz.transport13 import Node
     from gz.msgs10.image_pb2 import Image
     node = Node()
-    topics = {key: f'/d435/{key}/image' for key in ('left', 'right', 'depth')}
+    topics = {key: f'{prefix}/d435/{key}/image' for key in ('left', 'right', 'depth')}
     topics['rgb'] = f'/world/baylands/model/{name}/link/camera_link/sensor/camera/image'
     frames = {key: {} for key in topics}
 
