@@ -253,44 +253,26 @@ RGB and depth views, estimate range, or verify flight dynamics.
 
 Reference: [RealSense D400 family datasheet](https://www.realsenseai.com/wp-content/uploads/2025/09/Intel-RealSense-D400-Series-Datasheet-October-2025.pdf#page=67).
 
-## Stereo milestone 2 — live PX4 Baylands
+## Live Baylands stereo mount on the original vehicle
 
-Keep the original Baylands session running (./scripts/sim.sh in terminal 1).
-In a second terminal from the workspace root, run
+Use ./scripts/sim.sh as usual. In a new workspace terminal run
+`./scripts/depth.sh` to attach the rig and start publishing. For a mount
+without ROS, source scripts/env.sh and run
+`/usr/bin/python3 scripts/stereo.py start`. Use status instead of start to
+check the four Gazebo streams. The old second-vehicle launcher is retired.
 
-```bash
-source scripts/env.sh
-/usr/bin/python3 scripts/stereo.py start
-/usr/bin/python3 scripts/stereo.py status
-```
-
-The launcher adds a second dynamic X500 at (0, -2, 0) in Baylands.
-It uses the installed SITL build, airframe 4010, PX4 instance 1 and
-MAVLink system ID 2. The original drone remains system 1. Check the selected
-vehicle in QGroundControl. No arming or flight commands are issued.
-The stereo PX4 process stays in the background after the command returns.
-Its PID, model name, PX4 state and px4.log live in build/stereo_sitl/.
-The Gazebo name starts with x500_d435_1 and may carry a version suffix to
-avoid old GPS publishers. Existing RGB auto-discovery stays on the original
-X500. The status check prints the exact stereo drone RGB and D435 topics,
-checks image formats and stereo timing, and reports PX4 status separately.
-The camera PASS message only covers the streams.
-
-To remove only this disarmed add-on before closing the Baylands session, run
-
-```bash
-/usr/bin/python3 scripts/stereo.py stop
-```
-
-If the check fails, confirm Baylands is playing and inspect
-`tail -30 build/stereo_sitl/px4.log`. Do not run a second launcher on
-instance 1. The two vehicles share simulation and rendering resources.
+scripts/stereo.py extracts sensor and visual definitions from the D435
+model and transforms their poses into camera_link coordinates. It builds
+plugins/StereoMount.cc under build/stereo_mount using g++, pkg-config,
+gz-sim8 and gz-plugin2-register. Gazebo loads it through entity/system/add
+only on x500_mono_cam_0. The mount adds no mass, collision, controller or
+vehicle. It lasts for this Gazebo session. Restart depth.sh after restarting
+Gazebo. Repeated attachment checks skip already present sensors.
 
 ## Stereo milestone 3 — four live Gazebo views
 
-With the stereo vehicle running, open a new terminal in this workspace and run
-`./scripts/stereo_view.sh`. The launcher selects system Python and passes the
-saved model name from build/stereo_sitl/model.name. The viewer only subscribes
+With the original X500 rig mounted, open a new terminal in this workspace and run
+`./scripts/stereo_view.sh`. The launcher selects system Python and the viewer reads the original X500 topics. The viewer only subscribes
 to Gazebo. It sends no commands and does not publish ROS images.
 
 Use 1 for RGB, 2 for depth, 3 for left, 4 for right and 0 for the grid.
@@ -306,5 +288,31 @@ does not align their pixels or assign distances to objects.
 
 If the display is waiting, check Gazebo is playing and run
 `/usr/bin/python3 scripts/stereo.py status` after sourcing scripts/env.sh.
-If inactive, run `/usr/bin/python3 scripts/stereo.py start` and reopen the
-viewer so it reads the latest model name. Use the same GZ_PARTITION.
+If inactive, run `/usr/bin/python3 scripts/stereo.py start` to attach the sensors. Use the same GZ_PARTITION.
+
+## Milestone 4 — raw ROS 2 depth
+
+Start ./scripts/depth.sh once in its own terminal. Ctrl+C stops only the
+bridge. A workspace lock prevents a second copy of the bridge. To monitor
+from another terminal run
+
+```bash
+source scripts/env.sh
+ros2 topic info /camera/depth/image_raw
+ros2 topic hz /camera/depth/image_raw
+ros2 topic echo /camera/depth/image_raw --once --no-arr
+```
+
+The Python bridge reads /x500_mono_cam_0/d435/depth/image and accepts only
+x500_mono_cam_0::camera_link::d435_depth. It publishes sensor_msgs/msg/Image
+with 848x480 32FC1 pixels in metres, original simulation time, original row
+stride and optical frame name x500_d435_depth_optical. QoS is best effort,
+depth one. Use sensor-data QoS for subscribers. Non-finite samples are
+preserved. The source is simulated depth at the left stereo lens. There is
+no RGB registration, CameraInfo, TF publication or object ranging here.
+See [ROS REP 118](https://github.com/ros-infrastructure/rep/blob/master/rep-0118.rst).
+
+If no frames arrive, check that Baylands is playing and use stereo.py status.
+The original tracker and RGB viewer do not have to run for depth to work.
+To avoid duplicate RGB publishers, omit --publish-raw from the direct
+Gazebo detector when view.sh already publishes /camera/image_raw.
