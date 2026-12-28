@@ -252,3 +252,36 @@ centre, independently of the stereo pair. This test does not calibrate the
 RGB and depth views, estimate range, or verify flight dynamics.
 
 Reference: [RealSense D400 family datasheet](https://www.realsenseai.com/wp-content/uploads/2025/09/Intel-RealSense-D400-Series-Datasheet-October-2025.pdf#page=67).
+
+## Stereo milestone 2 — live PX4 Baylands
+
+Keep the original Baylands session running (./scripts/sim.sh in terminal 1).
+In a second terminal from the workspace root, run
+
+```bash
+source scripts/env.sh
+/usr/bin/python3 scripts/stereo.py start
+/usr/bin/python3 scripts/stereo.py status
+```
+
+The launcher adds a second dynamic X500 at (0, -2, 0) in Baylands.
+It uses the installed SITL build, airframe 4010, PX4 instance 1 and
+MAVLink system ID 2. The original drone remains system 1. Check the selected
+vehicle in QGroundControl. No arming or flight commands are issued.
+The stereo PX4 process stays in the background after the command returns.
+Its PID, model name, PX4 state and px4.log live in build/stereo_sitl/.
+The Gazebo name starts with x500_d435_1 and may carry a version suffix to
+avoid old GPS publishers. Existing RGB auto-discovery stays on the original
+X500. The status check prints the exact stereo drone RGB and D435 topics,
+checks image formats and stereo timing, and reports PX4 status separately.
+The camera PASS message only covers the streams.
+
+To remove only this disarmed add-on before closing the Baylands session, run
+
+```bash
+/usr/bin/python3 scripts/stereo.py stop
+```
+
+If the check fails, confirm Baylands is playing and inspect
+`tail -30 build/stereo_sitl/px4.log`. Do not run a second launcher on
+instance 1. The two vehicles share simulation and rendering resources.
