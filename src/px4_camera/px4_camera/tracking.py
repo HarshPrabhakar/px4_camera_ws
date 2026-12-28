@@ -1,0 +1,88 @@
+"""Overlap full-resolution inference and tracking with a single shared frame."""
+import multiprocessing as mp
+import signal
+import time
+from collections import deque
+
+import cv2
+import numpy as np
+
+from .bytetrack import ByteTracker
+from .yolo import Yolo
+
+
+def infer(pipe, buffer, shape, path, device, threshold):
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    cv2.setNumThreads(4)
+    model = Yolo(path, device)
+    frame = np.frombuffer(buffer, np.uint8).reshape(shape)
+    pipe.send(('ready', model.backend))
+    while (stamp := pipe.recv()) is not None:
+        boxes = model.detect(frame, min(.1, threshold))
+        pipe.send((stamp, model.backend, boxes))
+
+
+class Tracking:
+    def __init__(self, path, device, threshold):
+        self.options = path, device, threshold
+        self.tracker = ByteTracker(threshold)
+        self.worker = None
+        self.backend = 'Start'
+        self.busy = True
+        self.results = deque()
+        self.last_stamp = None
+        self.hz = 0.0
+
+    def start(self, image):
+        ctx = mp.get_context('spawn')
+        self.pipe, child = ctx.Pipe()
+        buffer = ctx.RawArray('B', image.size)
+        self.frame = np.frombuffer(buffer, np.uint8).reshape(image.shape)
+        self.worker = ctx.Process(target=infer, args=(child, buffer, image.shape, *self.options))
+        self.worker.start()
+        child.close()
+
+    def process(self, image, stamp):
+        if self.worker is None:
+            self.start(image)
+        if self.frame.shape != image.shape:
+            raise RuntimeError('Camera dimensions changed. Restart tracking.')
+        if self.last_stamp is not None and stamp < self.last_stamp:
+            self.tracker.tracks.clear()
+        self.last_stamp = stamp
+        if self.pipe.poll():
+            try:
+                result = self.pipe.recv()
+            except EOFError as exc:
+                raise RuntimeError('YOLO worker stopped. Check device and model setup.') from exc
+            self.busy = False
+            self.backend = result[1]
+            if result[0] != 'ready' and result[0] <= stamp:
+                self.tracker.update(result[2], result[0])
+                self.results.append(time.monotonic())
+        if not self.worker.is_alive():
+            raise RuntimeError('YOLO worker stopped')
+        # Only overwrite shared pixels after the previous inference has completed.
+        if not self.busy:
+            np.copyto(self.frame, image)
+            self.pipe.send(stamp)
+            self.busy = True
+        now = time.monotonic()
+        while self.results and now - self.results[0] > 2:
+            self.results.popleft()
+        self.hz = ((len(self.results)-1) / (self.results[-1]-self.results[0])
+                   if len(self.results) >= 2 else 0.0)
+        return self.tracker.visible(stamp, image.shape[1], image.shape[0])
+
+    def close(self):
+        if self.worker is None:
+            return
+        try:
+            self.pipe.send(None)
+        except (BrokenPipeError, OSError):
+            pass
+        self.worker.join(3)
+        if self.worker.is_alive():
+            self.worker.terminate()
+            self.worker.join()
+        self.pipe.close()
