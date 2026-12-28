@@ -226,3 +226,29 @@ Use `ros2 topic info /camera/image_raw` and `ros2 topic info /camera/yolo/image`
 to check for duplicate publishers. With scripts/env.sh sourced, measure
 delivery using `ros2 topic hz /camera/yolo/image`. A 30 Hz camera caps the
 rate of distinct video frames at about 30 FPS even with a faster tracker.
+
+## Stereo milestone 1 — isolated Gazebo mount check
+
+From the workspace root run the following in one terminal.
+
+```bash
+source scripts/env.sh
+/usr/bin/python3 scripts/check_stereo.py
+```
+
+This starts a temporary headless Baylands server on a unique Gazebo partition.
+The test holds the x500_mono_cam_d435 variant stationary at z=2.5 m, checks
+its image streams and shuts down the test server. It leaves sim.sh, PX4
+and any running viewer unchanged. If the model cannot be found, check
+PX4_DIR and the installed Tools/simulation/gz/models directory.
+
+The workspace model adds a fixed, simulated D435-style rig below the original
+RGB camera. The 50 mm stereo baseline and nominal 87 degree horizontal
+field of view use the D435 as a reference. The mount, clip range and housing
+are simulation assumptions. The original RGB remains 1280x960. Left and
+right are 848x480 monochrome images, not infrared hardware measurements.
+The 848x480 float depth image is rendered by Gazebo at the left optical
+centre, independently of the stereo pair. This test does not calibrate the
+RGB and depth views, estimate range, or verify flight dynamics.
+
+Reference: [RealSense D400 family datasheet](https://www.realsenseai.com/wp-content/uploads/2025/09/Intel-RealSense-D400-Series-Datasheet-October-2025.pdf#page=67).
