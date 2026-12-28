@@ -1,7 +1,13 @@
 """Populate the Baylands field using Gazebo Transport, independently of PX4."""
 import argparse
+import os
+import sys
 from math import radians
 from time import monotonic, sleep
+
+# Gazebo's Ubuntu bindings live outside isolated virtual environments.
+if __name__ == "__main__" and sys.prefix != sys.base_prefix:
+    os.execv("/usr/bin/python3", ["/usr/bin/python3", "-s", *sys.argv])
 
 from gz.msgs10.boolean_pb2 import Boolean
 from gz.msgs10.empty_pb2 import Empty
