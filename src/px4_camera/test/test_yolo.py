@@ -52,3 +52,27 @@ def test_fallback_without_gpu(tmp_path, monkeypatch):
     assert Yolo(path).backend == 'CPU'
     with pytest.raises(SystemExit, match='GPU unavailable'):
         Yolo(path, 'gpu')
+
+
+def test_stats_size_is_independent_of_detection_labels():
+    from px4_camera.detector import annotate
+    blank = np.zeros((960, 1280, 3), np.uint8)
+    detected = blank.copy()
+    annotate(blank, [], 15, 'GPU')
+    summary = annotate(detected, [('car', .85, (100, 300, 200, 400))], 15, 'GPU')
+    assert '15.0 FPS' in summary and 'Vehicles: 1' in summary
+    assert np.array_equal(blank[:80, :500], detected[:80, :500])
+    assert (detected[:80, 900:] > 200).any()
+
+
+def test_gazebo_image_preserves_header_and_raw_pixels():
+    from px4_camera.camera import GzImage, camera_message
+    raw = GzImage(width=1, height=1, step=3, pixel_format_type=3, data=b'abc')
+    raw.header.stamp.sec = 123
+    raw.header.stamp.nsec = 456
+    msg = camera_message(raw, raw.data)
+    assert bytes(msg.data) == b'abc'
+    assert (msg.header.stamp.sec, msg.header.stamp.nanosec) == (123, 456)
+    direct = camera_message(raw, raw.data, False)
+    assert not direct.data
+    assert np.array_equal(bgr_image(msg), bgr_image(direct, raw.data))
