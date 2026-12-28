@@ -86,14 +86,14 @@ ROS publisher. In another terminal, from ~/px4_camera_ws, run
 On a fresh checkout run ./scripts/build.sh first. The launcher uses system
 Python, curl and sha256sum. It downloads the official YOLOX-S ONNX model
 once into .models/ and validates the cached file on every launch.
-No PyTorch or pip installation is needed. Source and model information
+CPU mode needs no PyTorch or pip installation. Source and model information
 are at https://github.com/Megvii-BaseDetection/YOLOX/tree/main/demo/ONNXRuntime.
 
 1. scripts/field.py creates the scenery. The detector never reads model poses.
 2. topics.py finds the Gazebo image stream. viewer.py publishes /camera/image_raw.
 3. detector.py subscribes with a best-effort queue of one image, converts RGB
    to BGR, and passes pixels to yolo.py. Older frames can drop during inference.
-4. yolo.py fits the image into 512x384, runs OpenCV DNN on CPU, multiplies
+4. yolo.py selects GPU or CPU inference as described below, multiplies
    objectness by class confidence, maps boxes back to source pixels and
    removes duplicate boxes. COCO person is green. Car and truck are amber.
 5. detector.py publishes /camera/yolo/image as sensor_msgs/Image (bgr8)
@@ -109,3 +109,44 @@ and ros2 topic hz /camera/yolo/image. If no detections appear, check that the
 camera faces the field and the raw viewer is still running. If the download
 fails, check GitHub connectivity and retry. Tests in test/test_yolo.py cover
 pixel conversion, box scaling, filtering and duplicate suppression.
+
+## Native-resolution NVIDIA acceleration
+
+On a new checkout build the workspace, then run these commands from its root.
+
+```bash
+./scripts/setup_gpu.sh
+./scripts/detect.sh
+```
+
+Run setup once per machine. It requires pip, internet and a working NVIDIA
+Vulkan driver. It installs pinned ncnn and pnnx wheels under .models/gpu/
+without installing dependencies into ROS or the active virtual environment.
+It converts the verified ONNX weights to FP16 and checks a 1280x960 frame.
+The original ONNX file stays available for OpenCV. The conversion is specific
+to the current YOLOX-S graph and pinned converter.
+
+- Default auto mode tries NVIDIA, then falls back to OpenCV on initialization
+  or reported inference errors. Check the top strip for GPU or CPU.
+- ./scripts/detect.sh --device gpu requires NVIDIA and reports failures.
+- ./scripts/detect.sh --device cpu skips Vulkan and retains 512x384 inference.
+- Stop the previous detector with Q before switching. Keep view.sh running.
+- If setup fails, check nvidia-smi, .models/gpu/convert.log and the NVIDIA
+  Vulkan driver. CPU mode remains available without running setup.
+
+gpu.py packs the four interleaved pixel groups used by the first YOLOX layer
+without dropping pixels. ncnn runs the remaining network on Vulkan. Prediction
+grids adapt to the camera size. Only dimensions that are not multiples of 32
+need edge padding. Native 1280x960 needs none. Both modes publish the source
+dimensions. The resizable 800x600 window only scales the preview.
+
+The overlay shows processed frames per wall-clock second over roughly one
+second, source width and height, backend and counts. It starts at zero and
+resets after a gap over two seconds. The display rate depends on Gazebo,
+camera delivery and inference. A separate best-effort ROS subscriber may
+receive fewer frames. Use ros2 topic hz on the raw and annotated topics to
+check delivery. The overlay is independent of Gazebo's simulation clock.
+
+Backend references
+- https://github.com/Tencent/ncnn/wiki/FAQ-ncnn-vulkan
+- https://github.com/pnnx/pnnx
