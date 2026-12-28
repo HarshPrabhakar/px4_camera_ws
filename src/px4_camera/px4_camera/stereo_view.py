@@ -1,7 +1,6 @@
 """Display timestamp-matched images from the live Baylands stereo X500."""
 import argparse
 from collections import deque
-from pathlib import Path
 from threading import Lock
 import time
 
@@ -113,12 +112,9 @@ def render(batch, name, fps, selected=0):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--model-file', type=Path, required=True)
-    args = parser.parse_args()
-    if not args.model_file.is_file():
-        parser.error('Start the stereo vehicle with /usr/bin/python3 scripts/stereo.py start')
-    name = args.model_file.read_text().strip()
-    topics = {key: f'/d435/{key}/image' for key in ('left', 'right', 'depth')}
+    parser.parse_args()
+    name = 'x500_mono_cam_0'
+    topics = {key: f'/{name}/d435/{key}/image' for key in ('left', 'right', 'depth')}
     topics['rgb'] = f'/world/baylands/model/{name}/link/camera_link/sensor/camera/image'
     cv2.setNumThreads(2)
     frames = Frames()
@@ -149,7 +145,7 @@ def main():
                 times.clear()
                 panel = np.full((842, 1200, 3), BG, np.uint8)
                 text(panel, f'Waiting for synchronized frames from {name}', 60, 393, .85)
-                text(panel, 'Check Baylands is playing and run scripts/stereo.py status.    Q  Quit',
+                text(panel, 'Check Baylands is playing and run ./scripts/depth.sh.    Q  Quit',
                      60, 445, .65, MUTED)
                 cv2.imshow(TITLE, panel)
             key = cv2.waitKey(1 if batch else 5) & 255
