@@ -26,7 +26,7 @@ FIELD = {
     "field_person_1": ("standing%20person", 7, 2, 180),
     "field_person_2": ("standing%20person", 9, 0.7, 150),
     "field_person_3": ("standing%20person", 8, -2, 210),
-    "field_person_4": ("standing%20person", 11, -3, 120),
+    "field_person_4": ("standing%20person", 10, -5.2, 120),
 }
 
 
