@@ -1,0 +1,5 @@
+{"version":"2.0.0","tasks":[
+{"label":"Build Python workspace","type":"process","command":"./scripts/build.sh","problemMatcher":[]},
+{"label":"Start Baylands","type":"process","command":"./scripts/sim.sh","problemMatcher":[]},
+{"label":"View X500 camera","type":"process","command":"./scripts/view.sh","group":{"kind":"build","isDefault":true},"problemMatcher":[]}
+]}
