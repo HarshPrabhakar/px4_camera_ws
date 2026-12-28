@@ -1,5 +1,6 @@
 """Subscribe to the X500 camera and publish annotated BGR images."""
 import argparse
+from collections import deque
 import signal
 import time
 
@@ -24,11 +25,26 @@ def bgr_image(msg):
     return cv2.cvtColor(pixels, cv2.COLOR_RGB2BGR) if msg.encoding == 'rgb8' else pixels.copy()
 
 
-def annotate(image, detections):
+class FrameRate:
+    """Rolling rate of processed frames, including camera wait time."""
+    def __init__(self):
+        self.times = deque()
+
+    def update(self, now):
+        if self.times and now - self.times[-1] > 2:
+            self.times.clear()
+        self.times.append(now)
+        while len(self.times) > 2 and self.times[1] < now - 1:
+            self.times.popleft()
+        elapsed = now - self.times[0]
+        return (len(self.times) - 1) / elapsed if elapsed else 0.0
+
+
+def annotate(image, detections, fps=0.0, backend='CPU'):
     people = sum(label == 'person' for label, _, _ in detections)
-    summary = f'People: {people}    Vehicles: {len(detections) - people}'
-    cv2.rectangle(image, (12, 12), (350, 56), (32, 27, 20), -1)
-    cv2.putText(image, summary, (24, 42), 0, .8, (255, 255, 255), 2, cv2.LINE_AA)
+    height, width = image.shape[:2]
+    summary = (f'{fps:.1f} FPS    {width}x{height}    {backend}    '
+               f'People: {people}    Vehicles: {len(detections) - people}')
     for label, score, (x, y, right, bottom) in detections:
         color = (130, 245, 65) if label == 'person' else (0, 190, 255)
         cv2.rectangle(image, (x, y), (right, bottom), color, 2)
@@ -38,19 +54,26 @@ def annotate(image, detections):
         top = bottom if label == "person" and bottom + 25 < image.shape[0] else max(0, y - 26)
         cv2.rectangle(image, (left, top), (left + width, top + 24), color, -1)
         cv2.putText(image, text, (left + 5, top + 18), 0, .55, (15, 20, 25), 2, cv2.LINE_AA)
+    # Draw the status strip last, above any boxes at the upper edge.
+    scale = min(0.85, width / 1100)
+    text_width = cv2.getTextSize(summary, 0, scale, 2)[0][0]
+    cv2.rectangle(image, (12, 12), (text_width + 40, 60), (32, 27, 20), -1)
+    cv2.putText(image, summary, (26, 45), 0, scale, (255, 255, 255), 2, cv2.LINE_AA)
     return summary
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('model')
+    parser.add_argument('--device', choices=['auto', 'gpu', 'cpu'], default='auto')
     parser.add_argument('--confidence', type=float, default=.50)
     parser.add_argument('--headless', action='store_true', help='Publish without a window')
     args = parser.parse_args(rclpy.utilities.remove_ros_args()[1:])
     if not 0 < args.confidence <= 1:
         parser.error('confidence must be above 0 and at most 1')
     cv2.setNumThreads(4)
-    model = Yolo(args.model)
+    model = Yolo(args.model, args.device)
+    rate = FrameRate()
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     node = rclpy.create_node('x500_yolo')
     qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
@@ -71,7 +94,8 @@ def main():
     def process(msg):
         nonlocal last_frame, last_report, opened
         image = bgr_image(msg)
-        summary = annotate(image, model.detect(image, args.confidence))
+        detections = model.detect(image, args.confidence)
+        summary = annotate(image, detections, rate.update(time.monotonic()), model.backend)
         result = Image(header=msg.header, width=msg.width, height=msg.height,
                        encoding='bgr8', step=msg.width * 3)
         result.data.frombytes(image.tobytes())
