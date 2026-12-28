@@ -316,3 +316,81 @@ If no frames arrive, check that Baylands is playing and use stereo.py status.
 The original tracker and RGB viewer do not have to run for depth to work.
 To avoid duplicate RGB publishers, omit --publish-raw from the direct
 Gazebo detector when view.sh already publishes /camera/image_raw.
+
+## WASD target follow in Baylands SITL
+
+Use the existing X500 with PX4 SITL instance 0. Leave Gazebo running.
+The two launchers are alternatives. Run one at a time from the workspace root.
+
+```bash
+./scripts/follow_person.sh
+```
+
+```bash
+./scripts/follow_vehicle.sh
+```
+
+Both launchers ensure the original X500 has its runtime stereo mount.
+They read Gazebo RGB, D435 depth and model pose directly, so the ROS bridge
+and ByteTrack can run independently. They need system Python with Tk
+(python3-tk), iproute2 and pymavlink (already installed in the user Python
+site on this machine). Rebuild with ./scripts/build.sh on a fresh checkout.
+
+The preview starts without changing flight mode. Use QGroundControl to
+take off in simulation first. Start from Hold or Orbit near the Baylands
+launch point, about 2.5 metres up. Click the preview and press F. The
+launcher requests Hold to let the X500 brake, spawns a single wasd_target
+in a clear direction, streams zero velocity setpoints, then requests
+Offboard. Allow several seconds for transition. Wait for Following.
+
+| Key | Action |
+| --- | --- |
+| F | Start the follow session |
+| W / S | Hold to drive forward / reverse at 1 m/s |
+| A / D | Turn left / right, also while driving |
+| T | Continue forward without holding W |
+| Space | Stop the target and cancel cruise |
+| Q / Esc | Exit, request Hold if still in Offboard, remove the session target |
+
+Losing window focus stops target movement. Space lets the aircraft finish
+adjusting the gap. Q ends the session and does not resume Orbit or land.
+Re-select Orbit in QGroundControl if wanted. No launcher arms or takes off.
+Changing the flight mode in QGroundControl takes priority.
+
+### What the camera measures
+
+The crosshair indicates the commanded Gazebo target reference projected into
+the native RGB camera. The standing person and hatchback move by pose updates,
+without a walking animation or vehicle physics. They have a unique Gazebo
+entity ID. This is simulation-assisted following, independent of YOLO IDs.
+The controller uses the drone pose and commanded target pose, plus the
+D435 offset, to maintain an 8 m horizontal gap to the target centre.
+The fixed camera follows by yawing the X500. Height is held near engagement
+height. Horizontal commands are limited to 1.65 m/s.
+
+Surface is an approximate optical-centre range in metres. The same target
+reference is projected separately into the left depth view. A 7x7 patch is
+filtered by expected target depth and its median axial depth is converted
+to slant range. A dash indicates insufficient matching returns. The surface
+of a car can be substantially closer than its centre. Projection uses the
+SDF geometry, not a calibrated RGB-to-depth registration.
+
+### Limits and recovery
+
+The controller blocks approaching motions when depth sees an obstacle in a
+3.5 m front corridor. It checks the seven field props at session startup,
+limits motion to the launch area and blocks target steps inside 5.5 m
+or beyond 12 m. Braking is not a collision guarantee. Side and rear views,
+thin objects, missing depth and unmodelled terrain can leave blind spots.
+Use clear open ground and stop if the target becomes occluded. Use QGC
+Hold for manual override. Abrupt loss of the program leaves the configured
+PX4 Offboard-loss response in effect. The program does not change failsafes.
+
+If no preview appears, check the stereo mount with scripts/stereo.py status
+using system Python. Only one process may own localhost UDP port 14540.
+The link checks the local SITL binary, Gazebo partition and PX4 heartbeat.
+If startup fails, check the terminal message and QGC mode before retrying.
+The scripts will not replace an existing wasd_target. After an abnormal
+exit, inspect the scene before removing a leftover target in Gazebo.
+
+Reference: [PX4 Offboard mode](https://docs.px4.io/main/en/flight_modes/offboard).
