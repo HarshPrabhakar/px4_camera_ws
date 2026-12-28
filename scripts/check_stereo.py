@@ -33,12 +33,12 @@ def prepare(directory):
     os.environ['GZ_PARTITION'] = 'stereo_check_' + uuid.uuid4().hex
 
 
-def verify(server):
+def verify(server=None, name=MODEL + "_0", timeout=45):
     from gz.transport13 import Node
     from gz.msgs10.image_pb2 import Image
     node = Node()
     topics = {key: f'/d435/{key}/image' for key in ('left', 'right', 'depth')}
-    topics['rgb'] = f'/world/baylands/model/{MODEL}_0/link/camera_link/sensor/camera/image'
+    topics['rgb'] = f'/world/baylands/model/{name}/link/camera_link/sensor/camera/image'
     frames = {key: {} for key in topics}
 
     def receive(key, msg):
@@ -51,8 +51,8 @@ def verify(server):
         if not node.subscribe(Image, topic, lambda msg, k=key: receive(k, msg)):
             raise RuntimeError(f'Cannot subscribe to {topic}')
     try:
-        deadline = time.monotonic() + 45
-        while time.monotonic() < deadline and server.poll() is None:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline and (server is None or server.poll() is None):
             time.sleep(.1)
             batch = {k: v.copy() for k, v in frames.items()}
             common = batch['left'].keys() & batch['right'].keys()
@@ -77,6 +77,9 @@ def verify(server):
     finally:
         for topic in topics.values():
             node.unsubscribe(topic)
+        # Let Gazebo Transport drain in-flight callbacks before Python exits.
+        del node
+        time.sleep(.5)
 
 
 def main():
