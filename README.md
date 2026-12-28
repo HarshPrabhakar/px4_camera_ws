@@ -50,7 +50,7 @@ source scripts/env.sh
 ```
 
 The script asks Gazebo to load three parked vehicles and four standing people.
-They stay 7–17 metres along +X from the original launch point, within 5 metres
+They stay 7–17 metres along +X from the original launch point, within 5.2 metres
 of the centre line. They do not follow the drone. Edit FIELD in scripts/field.py
 to change positions and headings. GROUND is tuned for the local launch area.
 The script sends no flight commands. The camera sees these models like any
@@ -73,3 +73,39 @@ done
 If a request times out, check Gazebo is playing and run
 `gz service -l | grep /world/baylands`. Check status before retrying.
 Status verifies Gazebo model names, not camera visibility or mesh rendering.
+
+## Live YOLOX detection
+
+Keep the simulation and ./scripts/view.sh running. The viewer is also the
+ROS publisher. In another terminal, from ~/px4_camera_ws, run
+
+```bash
+./scripts/detect.sh
+```
+
+On a fresh checkout run ./scripts/build.sh first. The launcher uses system
+Python, curl and sha256sum. It downloads the official YOLOX-S ONNX model
+once into .models/ and validates the cached file on every launch.
+No PyTorch or pip installation is needed. Source and model information
+are at https://github.com/Megvii-BaseDetection/YOLOX/tree/main/demo/ONNXRuntime.
+
+1. scripts/field.py creates the scenery. The detector never reads model poses.
+2. topics.py finds the Gazebo image stream. viewer.py publishes /camera/image_raw.
+3. detector.py subscribes with a best-effort queue of one image, converts RGB
+   to BGR, and passes pixels to yolo.py. Older frames can drop during inference.
+4. yolo.py fits the image into 512x384, runs OpenCV DNN on CPU, multiplies
+   objectness by class confidence, maps boxes back to source pixels and
+   removes duplicate boxes. COCO person is green. Car and truck are amber.
+5. detector.py publishes /camera/yolo/image as sensor_msgs/Image (bgr8)
+   at source resolution with the original timestamp and frame ID. Counts
+   refer to one frame. They are not tracked identities or a scene inventory.
+
+Q or Escape closes detection. Use ./scripts/detect.sh --headless to publish
+without the preview. Stop it with Ctrl+C. Use --confidence 0.35 for more
+sensitivity or --confidence 0.65 for fewer false positives (default 0.50).
+Small or overlapping people can be missed. The SUV may be classified as truck.
+Check the two streams from a sourced terminal with ros2 topic hz /camera/image_raw
+and ros2 topic hz /camera/yolo/image. If no detections appear, check that the
+camera faces the field and the raw viewer is still running. If the download
+fails, check GitHub connectivity and retry. Tests in test/test_yolo.py cover
+pixel conversion, box scaling, filtering and duplicate suppression.
