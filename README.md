@@ -1,0 +1,75 @@
+# X500 camera • ROS 2 Jazzy and Gazebo Harmonic
+
+This workspace uses the installed PX4 checkout at ~/src/PX4-Autopilot.
+Keep that repository and its Gazebo models in place. Python dependencies
+are provided by system Python 3.12, ROS Jazzy, gz.transport13, gz.msgs10,
+OpenCV and NumPy. Scripts disable user Python packages locally to avoid
+the installed NumPy mismatch. Run scripts from ~/px4_camera_ws in Bash.
+
+## Start
+
+1. In terminal 1 run ./scripts/sim.sh for Baylands or ./scripts/sim.sh default.
+   This invokes PX4_GZ_WORLD=baylands make px4_sitl gz_x500_mono_cam
+   for Baylands. Skip if a supported simulation is already playing.
+   A plain gz_x500 needs the previous runtime camera or a restart with this script.
+2. In terminal 2 run ./scripts/view.sh once the model appears. Q closes
+   the viewer and stops ROS publishing. Keep it running for other subscribers.
+3. In terminal 3 run source scripts/env.sh then ros2 topic hz /camera/image_raw.
+   Optional QGroundControl launch in another terminal is ~/Downloads/QGroundControl-x86_64.AppImage.
+   The image is displayed in OpenCV. No MAVLink video or flight commands are sent.
+
+## Development
+
+Open code . and use Ctrl+Shift+B for the viewer. Edit
+src/px4_camera/px4_camera/viewer.py for image processing. The original ROS
+image is published before local display. Use sensor data QoS and simulation
+timestamps. No optical TF or camera calibration is published.
+Use ./scripts/build.sh after package metadata changes or on a clean checkout.
+Run source scripts/env.sh and /usr/bin/python3 -m pytest -q src/px4_camera/test.
+Generated build, install and log directories are managed by colcon.
+
+If detection fails, check gz topic -l | grep /image and set
+GZ_CAMERA_TOPIC=/exact/topic ./scripts/view.sh using the actual RGB image topic.
+Keep the same GZ_PARTITION and ROS_DOMAIN_ID across terminals. Restart the viewer
+after switching worlds. The legacy /x500/front/image is supported when present.
+
+## References
+
+- https://docs.px4.io/main/en/sim_gazebo_gz/vehicles
+- https://docs.px4.io/main/en/sim_gazebo_gz/worlds
+- https://gazebosim.org/api/transport/13/python.html
+
+## Baylands field
+
+In a separate terminal after Baylands starts, run the following from this workspace.
+
+```bash
+source scripts/env.sh
+/usr/bin/python3 scripts/field.py spawn
+/usr/bin/python3 scripts/field.py status
+```
+
+The script asks Gazebo to load three parked vehicles and four standing people.
+They stay 7–17 metres along +X from the original launch point, within 5 metres
+of the centre line. They do not follow the drone. Edit FIELD in scripts/field.py
+to change positions and headings. GROUND is tuned for the local launch area.
+The script sends no flight commands. The camera sees these models like any
+other scenery and the existing viewer publishes the resulting frames.
+
+Run `/usr/bin/python3 scripts/field.py clear` to remove the seven reserved
+field names. Spawn again after clearing, editing positions or restarting
+Gazebo. Repeating spawn keeps existing models and fills missing positions.
+No rebuild is needed.
+
+First use requires internet access to OpenRobotics models on Gazebo Fuel.
+To warm the cache before starting Gazebo or retry a slow download, run
+
+```bash
+for model in hatchback pickup suv standing%20person; do
+  gz fuel download -u "https://fuel.gazebosim.org/1.0/openrobotics/models/$model"
+done
+```
+
+If a request times out, check Gazebo is playing and run
+`gz service -l | grep /world/baylands`. Check status before retrying.
+Status verifies Gazebo model names, not camera visibility or mesh rendering.
