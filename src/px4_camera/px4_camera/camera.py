@@ -10,8 +10,8 @@ from .topics import discover
 
 
 class Camera:
-    def __init__(self):
-        self.topic = discover()
+    def __init__(self, topic=None):
+        self.topic = topic or discover()
         self.frames = deque(maxlen=1)
         self.ready = Condition()
         self.transport = Node()
