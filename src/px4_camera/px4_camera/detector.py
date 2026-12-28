@@ -40,15 +40,18 @@ class FrameRate:
         return (len(self.times) - 1) / elapsed if elapsed else 0.0
 
 
-def annotate(image, detections, fps=0.0, backend='CPU'):
-    people = sum(label == 'person' for label, _, _ in detections)
+def annotate(image, detections, fps=0.0, backend='CPU', yolo_hz=None):
+    people = sum(d[0] == 'person' for d in detections)
     height, width = image.shape[:2]
     summary = (f'{fps:.1f} FPS    {width}x{height}    {backend}    '
                f'People: {people}    Vehicles: {len(detections) - people}')
-    for label, score, (x, y, right, bottom) in detections:
+    if yolo_hz is not None:
+        summary = (f'{fps:.1f} FPS  YOLO {yolo_hz:.1f} Hz  {width}x{height}  {backend}  '
+                   f'People: {people}  Vehicles: {len(detections) - people}')
+    for label, score, (x, y, right, bottom), *identity in detections:
         color = (130, 245, 65) if label == 'person' else (0, 190, 255)
         cv2.rectangle(image, (x, y), (right, bottom), color, 2)
-        text = f'{label} {score:.0%}'
+        text = f'#{identity[0]} {label}' if identity else f'{label} {score:.0%}'
         label_width = cv2.getTextSize(text, 0, .55, 2)[0][0] + 10
         left = max(0, min(x, width - label_width))
         top = bottom if label == "person" and bottom + 25 < image.shape[0] else max(0, y - 26)
@@ -70,6 +73,7 @@ def main():
     parser.add_argument('--source', choices=['ros', 'gazebo'], default='ros')
     parser.add_argument('--publish-raw', action='store_true',
                         help='Also bridge the selected Gazebo frames to /camera/image_raw')
+    parser.add_argument('--track', action='store_true', help='Async ByteTrack with per-session IDs')
     parser.add_argument('--device', choices=['auto', 'gpu', 'cpu'], default='auto')
     parser.add_argument('--confidence', type=float, default=.50)
     parser.add_argument('--headless', action='store_true', help='Publish without a window')
@@ -79,7 +83,11 @@ def main():
     if args.publish_raw and args.source != 'gazebo':
         parser.error('--publish-raw needs --source gazebo')
     cv2.setNumThreads(4)
-    model = Yolo(args.model, args.device)
+    if args.track:
+        from .tracking import Tracking
+        model = Tracking(args.model, args.device, args.confidence)
+    else:
+        model = Yolo(args.model, args.device)
     rate = FrameRate()
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     node = rclpy.create_node('x500_yolo')
@@ -101,8 +109,14 @@ def main():
     def process(msg, pixels=None):
         nonlocal last_frame, last_report, opened
         image = bgr_image(msg, pixels)
-        detections = model.detect(image, args.confidence)
-        summary = annotate(image, detections, rate.update(time.monotonic()), model.backend)
+        if args.track:
+            stamp = msg.header.stamp
+            timestamp = stamp.sec + stamp.nanosec * 1e-9
+            detections = model.process(image, timestamp)
+        else:
+            detections = model.detect(image, args.confidence)
+        summary = annotate(image, detections, rate.update(time.monotonic()),
+                           model.backend, model.hz if args.track else None)
         if output.get_subscription_count():
             result = Image(header=msg.header, width=msg.width, height=msg.height,
                            encoding='bgr8', step=msg.width * 3)
@@ -155,6 +169,8 @@ def main():
     finally:
         if camera is not None:
             camera.close()
+        if args.track:
+            model.close()
         if opened:
             cv2.destroyAllWindows()
         node.destroy_node()
