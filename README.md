@@ -285,3 +285,26 @@ To remove only this disarmed add-on before closing the Baylands session, run
 If the check fails, confirm Baylands is playing and inspect
 `tail -30 build/stereo_sitl/px4.log`. Do not run a second launcher on
 instance 1. The two vehicles share simulation and rendering resources.
+
+## Stereo milestone 3 — four live Gazebo views
+
+With the stereo vehicle running, open a new terminal in this workspace and run
+`./scripts/stereo_view.sh`. The launcher selects system Python and passes the
+saved model name from build/stereo_sitl/model.name. The viewer only subscribes
+to Gazebo. It sends no commands and does not publish ROS images.
+
+Use 1 for RGB, 2 for depth, 3 for left, 4 for right and 0 for the grid.
+Drag an edge to resize. Q or Escape closes only this window. Source images
+retain their native resolution. The grid scales them to fit without stretching.
+
+The viewer draws the newest four frames sharing a simulation timestamp.
+FPS measures displayed sets per wall-clock second. The fixed logarithmic
+depth legend spans 0.3 to 20 m. Red is near, blue is far and black indicates
+missing or out-of-range pixels. Gazebo renders this depth at the left sensor.
+RGB and depth have different viewpoints and fields of view. Matching times
+does not align their pixels or assign distances to objects.
+
+If the display is waiting, check Gazebo is playing and run
+`/usr/bin/python3 scripts/stereo.py status` after sourcing scripts/env.sh.
+If inactive, run `/usr/bin/python3 scripts/stereo.py start` and reopen the
+viewer so it reads the latest model name. Use the same GZ_PARTITION.
