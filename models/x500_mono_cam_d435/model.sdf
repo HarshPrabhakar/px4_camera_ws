@@ -1,0 +1,84 @@
+<?xml version="1.0"?>
+<sdf version="1.9">
+  <model name="x500_mono_cam_d435">
+    <include merge="true">
+      <uri>model://x500_mono_cam</uri>
+    </include>
+    <!-- Forward is +X, left is +Y. Keep the original RGB sensor unchanged. -->
+    <link name="d435_link">
+      <pose relative_to="camera_link">0 0 -0.035 0 0 0</pose>
+      <inertial>
+        <mass>0.072</mass>
+        <inertia>
+          <ixx>0.000052</ixx><iyy>0.0000045</iyy><izz>0.000052</izz>
+        </inertia>
+      </inertial>
+      <visual name="housing">
+        <geometry><box><size>0.025 0.090 0.025</size></box></geometry>
+        <material><diffuse>0.78 0.80 0.82 1</diffuse></material>
+      </visual>
+      <visual name="face">
+        <pose>0.013 0 0 0 0 0</pose>
+        <geometry><box><size>0.001 0.087 0.022</size></box></geometry>
+        <material><diffuse>0.025 0.025 0.03 1</diffuse></material>
+      </visual>
+      <visual name="left_lens">
+        <pose>0.014 0.025 0 0 1.570796 0</pose>
+        <geometry><cylinder><radius>0.006</radius><length>0.002</length></cylinder></geometry>
+        <material><diffuse>0.12 0.17 0.21 1</diffuse></material>
+      </visual>
+      <sensor name="d435_left" type="camera">
+        <pose>0.016 0.025 0 0 0 0</pose>
+        <topic>/d435/left/image</topic>
+        <update_rate>30</update_rate>
+        <always_on>true</always_on>
+        <camera>
+          <horizontal_fov>1.51843645</horizontal_fov>
+          <image>
+            <width>848</width><height>480</height>
+            <format>L8</format>
+          </image>
+          <clip><near>0.3</near><far>20</far></clip>
+        </camera>
+      </sensor>
+      <visual name="right_lens">
+        <pose>0.014 -0.025 0 0 1.570796 0</pose>
+        <geometry><cylinder><radius>0.006</radius><length>0.002</length></cylinder></geometry>
+        <material><diffuse>0.12 0.17 0.21 1</diffuse></material>
+      </visual>
+      <sensor name="d435_right" type="camera">
+        <pose>0.016 -0.025 0 0 0 0</pose>
+        <topic>/d435/right/image</topic>
+        <update_rate>30</update_rate>
+        <always_on>true</always_on>
+        <camera>
+          <horizontal_fov>1.51843645</horizontal_fov>
+          <image>
+            <width>848</width><height>480</height>
+            <format>L8</format>
+          </image>
+          <clip><near>0.3</near><far>20</far></clip>
+        </camera>
+      </sensor>
+      <!-- Ideal simulator depth at the left optical centre, independent of stereo matching. -->
+      <sensor name="d435_depth" type="depth_camera">
+        <pose>0.016 0.025 0 0 0 0</pose>
+        <topic>/d435/depth/image</topic>
+        <update_rate>30</update_rate>
+        <always_on>true</always_on>
+        <camera>
+          <horizontal_fov>1.51843645</horizontal_fov>
+          <image>
+            <width>848</width><height>480</height>
+            <format>R_FLOAT32</format>
+          </image>
+          <clip><near>0.3</near><far>20</far></clip>
+        </camera>
+      </sensor>
+    </link>
+    <joint name="d435_mount" type="fixed">
+      <parent>camera_link</parent>
+      <child>d435_link</child>
+    </joint>
+  </model>
+</sdf>
