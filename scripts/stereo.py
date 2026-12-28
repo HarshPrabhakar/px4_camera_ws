@@ -1,148 +1,83 @@
-"""Attach a second PX4 SITL instance to a stereo X500 in running Baylands."""
+"""Mount the D435 sensors on the existing Baylands X500 without restarting SITL."""
 import argparse
-import os
 from pathlib import Path
 import subprocess
 import time
+import xml.etree.ElementTree as ET
 
 from gz.msgs10.empty_pb2 import Empty
-from gz.msgs10.entity_factory_pb2 import EntityFactory
+from gz.msgs10.entity_plugin_v_pb2 import EntityPlugin_V
 from gz.msgs10.entity_pb2 import Entity
 from gz.msgs10.scene_pb2 import Scene
 from gz.transport13 import Node
 
-from check_stereo import MODEL, ROOT, PX4, verify
+from check_stereo import ROOT, MODEL, verify
 from field import call
 
-BASE = 'x500_d435_1'
-BUILD = PX4 / 'build/px4_sitl_default'
-WORK = ROOT / 'build/stereo_sitl'
-PID = WORK / 'px4.pid'
-LOG = WORK / 'px4.log'
-SAVED = WORK / 'model.name'
+NAME = 'x500_mono_cam_0'
+PREFIX = '/' + NAME
+OUT = ROOT / 'build/stereo_mount'
+SDF = ROOT / 'models' / MODEL / 'model.sdf'
+SOURCE = ROOT / 'plugins/StereoMount.cc'
 
 
-def command(module, *args):
-    return subprocess.run([BUILD / 'bin' / ('px4-' + module), '--instance', '1', *args],
-                          capture_output=True, text=True, timeout=8)
-
-
-def owned():
-    if not PID.exists():
-        return False
-    proc = Path('/proc') / PID.read_text().strip()
-    return (proc / 'cwd').resolve() == WORK and (proc / 'exe').resolve() == BUILD / 'bin/px4'
-
-
-def scene(node):
-    return {model.name: model for model in call(node, 'scene/info', Empty(), Scene).model}
-
-
-def start(node, models, name):
-    if owned():
-        print('Stereo instance already running.')
-        return
-    if command('ver', 'all').returncode == 0:
-        raise SystemExit('PX4 instance 1 is already occupied.')
-    if 'x500_mono_cam_0' not in models:
-        raise SystemExit('Start the original Baylands session with ./scripts/sim.sh first.')
-    if name not in models:
-        topics = subprocess.check_output(['gz', 'topic', '-l'], text=True).splitlines()
-        if any(t.startswith('/d435/') for t in topics):
-            raise SystemExit('Another D435 publisher is active.')
-        # Harmonic may keep NavSat publishers alive after model deletion.
-        # Never attach PX4 to a namespace still carrying stale positions.
-        name = BASE
-        suffix = 1
-        while any(t.startswith(f'/world/baylands/model/{name}/') for t in topics):
-            suffix += 1
-            name = f'{BASE}_v{suffix}'
-        WORK.mkdir(parents=True, exist_ok=True)
-        SAVED.write_text(name)
-        # Keep the new vehicle clear of the original takeoff point.
-        pose = models['x500_mono_cam_0'].pose.position
-        if pose.x**2 + (pose.y + 2)**2 < 1:
-            raise SystemExit('Original drone is too close to the stereo spawn position.')
-        request = EntityFactory(name=name, allow_renaming=False,
-                                sdf=(ROOT / 'models' / MODEL / 'model.sdf').read_text())
-        request.pose.position.y = -2.0
-        request.pose.orientation.w = 1
-        call(node, 'create', request)
-        for _ in range(30):
-            time.sleep(.2)
-            if name in scene(node):
-                break
+def rig_xml():
+    # Reuse the existing optics, translating their poses into camera_link coordinates.
+    link = ET.parse(SDF).find("./model/link[@name='d435_link']")
+    offset = list(map(float, link.findtext('pose').split()))
+    if link.find('pose').get('relative_to') != 'camera_link' or any(offset[3:]):
+        raise ValueError('Expected translation-only D435 mount relative to camera_link')
+    link.remove(link.find('pose'))
+    link.remove(link.find('inertial'))
+    for child in link:
+        pose = list(map(float, child.findtext('pose', '0 0 0 0 0 0').split()))
+        if child.find('pose') is None:
+            ET.SubElement(child, 'pose')
+        child.find('pose').text = ' '.join(str(a+b) for a, b in zip(offset, pose))
+        if child.tag == 'sensor':
+            child.find('topic').text = PREFIX + child.findtext('topic')
         else:
-            raise SystemExit('Stereo model did not spawn. Check Gazebo server output.')
-    if not any(link.name == 'd435_link' for link in scene(node)[name].link):
-        raise SystemExit('Unexpected model at the reserved stereo name.')
-    WORK.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ, PX4_SYS_AUTOSTART='4010', PX4_GZ_WORLD='baylands',
-               PX4_GZ_MODEL_NAME=name, PX4_GZ_STANDALONE='1', PX4_SIMULATOR='gz')
-    for key in ('PX4_SIM_MODEL', 'PX4_HOME_LAT', 'PX4_HOME_LON', 'PX4_HOME_ALT',
-                'PX4_SIM_SPEED_FACTOR', 'PX4_GZ_MODEL_POSE'):
-        env.pop(key, None)
-    with LOG.open('w') as log:
-        proc = subprocess.Popen([BUILD / 'bin/px4', '-i', '1', '-d', '-w', WORK, BUILD / 'etc'],
-                                cwd=WORK, env=env, stdin=subprocess.DEVNULL,
-                                stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
-    PID.write_text(str(proc.pid))
-    for _ in range(60):
-        time.sleep(.5)
-        if proc.poll() is not None:
-            break
-        if 'Startup script returned successfully' in LOG.read_text(errors='replace'):
-            return
-    raise SystemExit(f'Check stereo PX4 startup in {LOG}')
+            child.set('name', 'd435_' + child.get('name'))
+    return '<sdf version="1.9"><model name="rig">' + ET.tostring(link, encoding='unicode') + '</model></sdf>'
 
 
-def stop(node, models, name):
-    if owned():
-        state = command('commander', 'status')
-        if state.returncode or 'Disarmed' not in state.stdout:
-            raise SystemExit('Cannot confirm stereo vehicle is disarmed. Leaving it in place.')
-        command('shutdown')
-        for _ in range(40):
-            if not owned():
-                break
-            time.sleep(.25)
-    if owned() or command('ver', 'all').returncode == 0:
-        raise SystemExit('Instance 1 is still active. Leaving the model in place.')
-    if name in models and any(link.name == 'd435_link' for link in models[name].link):
-        call(node, 'remove', Entity(id=models[name].id, type=Entity.MODEL))
-    print('Stereo session stopped. Original X500 unchanged.')
+def build():
+    OUT.mkdir(parents=True, exist_ok=True)
+    plugin = OUT / 'libStereoMount.so'
+    if plugin.exists() and all(p.stat().st_mtime < plugin.stat().st_mtime
+                               for p in (SOURCE, SDF, Path(__file__))):
+        return plugin
+    (OUT / 'rig.hh').write_text('constexpr char kRig[] = R"rig(' + rig_xml() + ')rig";\n')
+    flags = subprocess.check_output(['pkg-config', '--cflags', '--libs', 'gz-sim8',
+                                     'gz-plugin2-register'], text=True).split()
+    tmp = plugin.with_suffix('.tmp')
+    subprocess.run(['g++', '-shared', '-fPIC', str(SOURCE), '-I', str(OUT),
+                    '-o', str(tmp), *flags, '-std=c++17'], check=True)
+    tmp.replace(plugin)
+    return plugin
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['start', 'status', 'stop'])
+    parser.add_argument('action', choices=['start', 'status', 'build'])
     action = parser.parse_args().action
+    if action == 'build':
+        print(build())
+        return
     node = Node()
-    models = scene(node)
-    name = SAVED.read_text().strip() if SAVED.exists() else BASE
-    if action == 'stop':
-        return stop(node, models, name)
+    scene = call(node, 'scene/info', Empty(), Scene)
+    model = next((m for m in scene.model if m.name == NAME), None)
+    if model is None or not any(link.name == 'camera_link' for link in model.link):
+        raise SystemExit(f'No {NAME}/camera_link in Baylands. Start ./scripts/sim.sh first.')
     if action == 'start':
-        start(node, models, name)
-        name = SAVED.read_text().strip()
-    if not owned() or name not in scene(node):
-        raise SystemExit('Stereo session is not active.')
-    print(f'Baylands model: {name}')
-    for module in ('gz_bridge', 'commander'):
-        result = command(module, 'status')
-        if module == 'commander':
-            print(*result.stdout.splitlines()[:5], sep='\n')
-        else:
-            print('PX4 instance 1 Gazebo bridge:', 'active' if not result.returncode else 'inactive')
-        if result.returncode:
-            raise SystemExit(f'Check {LOG}')
-    for topic, keys in [('vehicle_status', ('pre_flight_checks_pass:', 'failsafe:')),
-                        ('vehicle_local_position', ('xy_valid:', 'heading_good_for_control:'))]:
-        result = command('listener', topic, '-n', '1')
-        for line in result.stdout.splitlines():
-            if line.strip().startswith(keys):
-                print(line.strip())
-    verify(name=name, timeout=12)
+        topics = subprocess.check_output(['gz', 'topic', '-l'], text=True).splitlines()
+        if not all(f'{PREFIX}/d435/{k}/image' in topics for k in ('left', 'right', 'depth')):
+            request = EntityPlugin_V(entity=Entity(id=model.id, type=Entity.MODEL))
+            request.plugins.add(name='StereoMount', filename=str(build()))
+            call(node, 'entity/system/add', request)
+            time.sleep(.6)
+    print(f'Checking {NAME} (entity {model.id}) / camera_link')
+    verify(name=NAME, timeout=10, prefix=PREFIX)
 
 
 if __name__ == '__main__':
