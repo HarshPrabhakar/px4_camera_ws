@@ -1,6 +1,6 @@
 #!/bin/bash
 set -e
-source "$(dirname "$0")/env.sh"
+source "$(dirname "$0")/camera_env.sh"
 model="$ws/.models/yolox_s.onnx"
 sha=c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063
 verify_model() {
