@@ -25,8 +25,20 @@ src/px4_camera/px4_camera/viewer.py for image processing. The original ROS
 image is published before local display. Use sensor data QoS and simulation
 timestamps. No optical TF or camera calibration is published.
 Use ./scripts/build.sh after package metadata changes or on a clean checkout.
-Run source scripts/env.sh and /usr/bin/python3 -m pytest -q src/px4_camera/test.
+Run `./scripts/test.sh` for the full camera test suite or
+`./scripts/test.sh -k yolo` for YOLO tests. The script uses system Python
+and the workspace source without starting Gazebo or converting models.
 Generated build, install and log directories are managed by colcon.
+
+In VS Code, use **Terminal → Run Task** to build, test, or launch components.
+For tracking, start Baylands, run **View X500 camera**, then run
+**Run YOLOX + ByteTrack from ROS** in another terminal. The viewer publishes
+`/camera/image_raw` for the detector. The stereo tasks require the setup
+described below. Each task starts only its selected component.
+
+VS Code limits Python analysis to `src/` and `scripts/`. Search and file
+watching skip `build/`, `install/`, `log/` and `.models/`. You can still
+open those folders in Explorer and use the terminal to inspect logs.
 
 If detection fails, check gz topic -l | grep /image and set
 GZ_CAMERA_TOPIC=/exact/topic ./scripts/view.sh using the actual RGB image topic.
