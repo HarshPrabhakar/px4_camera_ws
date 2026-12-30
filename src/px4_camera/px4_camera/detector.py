@@ -74,6 +74,10 @@ def main():
     parser.add_argument('--publish-raw', action='store_true',
                         help='Also bridge the selected Gazebo frames to /camera/image_raw')
     parser.add_argument('--track', action='store_true', help='Async ByteTrack with per-session IDs')
+    parser.add_argument('--switch', nargs='?', const='/dev/input/js0', metavar='DEVICE',
+                        help='Learn an unused controller switch for AI on/off (default js0)')
+    parser.add_argument('--switch-axis', type=int, metavar='N',
+                        help='Use auxiliary axis N directly, with startup position OFF')
     parser.add_argument('--device', choices=['auto', 'gpu', 'cpu'], default='auto')
     parser.add_argument('--confidence', type=float, default=.50)
     parser.add_argument('--headless', action='store_true', help='Publish without a window')
@@ -82,6 +86,14 @@ def main():
         parser.error('confidence must be above 0 and at most 1')
     if args.publish_raw and args.source != 'gazebo':
         parser.error('--publish-raw needs --source gazebo')
+    switch = None
+    enabled = args.switch_axis is None
+    if args.switch or args.switch_axis is not None:
+        from .joystick import Switch
+        try:
+            switch = Switch(args.switch or "/dev/input/js0", args.switch_axis)
+        except (OSError, ValueError, EOFError) as exc:
+            raise SystemExit(f'Joystick setup failed: {exc}') from exc
     cv2.setNumThreads(4)
     if args.track:
         from .tracking import Tracking
@@ -107,16 +119,28 @@ def main():
     signal.signal(signal.SIGTERM, request_stop)
 
     def process(msg, pixels=None):
-        nonlocal last_frame, last_report, opened
+        nonlocal last_frame, last_report, opened, enabled
         image = bgr_image(msg, pixels)
-        if args.track:
+        if switch:
+            active = switch.active()
+            if enabled and not active and args.track:
+                model.pause()
+            if active != enabled:
+                node.get_logger().info('AI ON' if active else 'AI OFF')
+            enabled = active
+        if not enabled:
+            detections = []
+        elif args.track:
             stamp = msg.header.stamp
             timestamp = stamp.sec + stamp.nanosec * 1e-9
             detections = model.process(image, timestamp)
         else:
             detections = model.detect(image, args.confidence)
+        backend = model.backend
+        if switch:
+            backend = f'AI ON {backend}' if enabled else 'AI OFF'
         summary = annotate(image, detections, rate.update(time.monotonic()),
-                           model.backend, model.hz if args.track else None)
+                           backend, model.hz if enabled and args.track else None)
         if output.get_subscription_count():
             result = Image(header=msg.header, width=msg.width, height=msg.height,
                            encoding='bgr8', step=msg.width * 3)
@@ -167,6 +191,8 @@ def main():
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
+        if switch:
+            switch.close()
         if camera is not None:
             camera.close()
         if args.track:
