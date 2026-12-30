@@ -1,0 +1,113 @@
+"""Read a Linux joystick alongside QGroundControl without grabbing the device."""
+import os
+import struct
+
+EVENT = struct.Struct('=IhBB')
+BUTTON, AXIS = 1, 2
+
+
+def snapshot(fd, state):
+    while True:
+        try:
+            data = os.read(fd, EVENT.size * 64)
+        except BlockingIOError:
+            return state.copy()
+        if not data:
+            raise OSError('joystick disconnected')
+        for _, value, kind, index in EVENT.iter_unpack(data):
+            state[kind & 0x7f, index] = value  # strip JS_EVENT_INIT
+
+
+def describe(key):
+    return f'{"button" if key[0] == BUTTON else "axis"} {key[1]}'
+
+
+def learn(off, on):
+    changes = [key for key, value in on.items() if key in off and
+               abs(value - off[key]) >= (1 if key[0] == BUTTON else 16000)]
+    if not changes:
+        raise ValueError('No switch change detected. Leave the switch ON until after '
+                         'Enter. Check the EdgeTX channel monitor if this repeats.')
+    if len(changes) > 1:
+        details = ', '.join(f'{describe(k)} ({off[k]} -> {on[k]})' for k in changes)
+        raise ValueError(f'Multiple inputs changed: {details}. Move only one switch.')
+    key = changes[0]
+    if key[0] == AXIS and key[1] < 4:
+        raise ValueError('First four axes reserved for sticks. Use an auxiliary channel.')
+    return key
+
+
+class Switch:
+    def __init__(self, path, axis=None):
+        self.state = {}
+        self.fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+        try:
+            if axis is not None:
+                self.key = AXIS, axis
+                initial = snapshot(self.fd, self.state).get(self.key)
+                if axis < 4 or initial is None:
+                    raise ValueError(f'Auxiliary axis {axis} unavailable on {path}.')
+                if abs(initial) < 24000:
+                    raise ValueError(f'Set axis {axis} to an end position before starting.')
+                self.target = -32767 if initial > 0 else 32767
+                self.tolerance = 12000
+                print(f'Axis {axis}: AI OFF at startup ({initial}). Flip to enable.')
+                return
+            input('While disarmed, set an unused switch OFF and press Enter: ')
+            off = snapshot(self.fd, self.state)
+            input('Move only that switch ON and press Enter: ')
+            on = snapshot(self.fd, self.state)
+            self.key = learn(off, on)
+            self.target = on[self.key]
+            self.tolerance = abs(on[self.key] - off[self.key]) // 4
+            print(f'AI switch learned on {describe(self.key)}. Return to OFF for standby.')
+        except BaseException:
+            self.close()
+            raise
+
+    def active(self):
+        if self.fd is None:
+            return False
+        try:
+            value = snapshot(self.fd, self.state)[self.key]
+        except OSError as exc:
+            self.close()
+            print(f'AI disabled ({exc}). Reconnect and restart the detector.', flush=True)
+            return False
+        return abs(value - self.target) <= self.tolerance
+
+    def close(self):
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
+
+
+class FollowControls(Switch):
+    """One joystick, two independent inputs. Learn the momentary input disarmed."""
+
+    def __init__(self, path, axis):
+        super().__init__(path, axis)
+        try:
+            input('Disarmed: leave AI OFF and release the follow button. Press Enter: ')
+            rest = snapshot(self.fd, self.state)
+            input('Hold ONLY the follow button down and press Enter while held: ')
+            down = snapshot(self.fd, self.state)
+            self.hold = learn(rest, down)
+            if self.hold == self.key:
+                raise ValueError('Use separate controls for AI and follow.')
+            self.pressed = down[self.hold]
+            self.margin = abs(self.pressed - rest[self.hold]) // 4
+            input('Release the follow button and press Enter: ')
+            released = snapshot(self.fd, self.state)
+            if abs(released[self.hold] - rest[self.hold]) > self.margin or self.active():
+                raise ValueError('Check that the button returns to rest and AI stays OFF.')
+            print(f'Hold to follow on {describe(self.hold)}. Both controls OFF.')
+        except BaseException:
+            self.close()
+            raise
+
+    def read(self):
+        enabled = self.active()
+        if self.fd is None:
+            raise OSError('Controller disconnected')
+        return enabled, abs(self.state[self.hold] - self.pressed) <= self.margin
