@@ -29,6 +29,7 @@ class Tracking:
         self.worker = None
         self.backend = 'Start'
         self.busy = True
+        self.discard_pending = False
         self.results = deque()
         self.last_stamp = None
         self.hz = 0.0
@@ -41,6 +42,14 @@ class Tracking:
         self.worker = ctx.Process(target=infer, args=(child, buffer, image.shape, *self.options))
         self.worker.start()
         child.close()
+
+    def pause(self):
+        """Keep the worker warm but discard tracks and any in-flight prediction."""
+        self.discard_pending = self.worker is not None and self.busy
+        self.tracker.tracks.clear()
+        self.results.clear()
+        self.hz = 0.0
+        self.last_stamp = None
 
     def process(self, image, stamp):
         if self.worker is None:
@@ -57,7 +66,9 @@ class Tracking:
                 raise RuntimeError('YOLO worker stopped. Check device and model setup.') from exc
             self.busy = False
             self.backend = result[1]
-            if result[0] != 'ready' and result[0] <= stamp:
+            if self.discard_pending:
+                self.discard_pending = False
+            elif result[0] != 'ready' and result[0] <= stamp:
                 self.tracker.update(result[2], result[0])
                 self.results.append(time.monotonic())
         if not self.worker.is_alive():
