@@ -18,6 +18,7 @@ finally:
 
 HOLD = 4 + (3 << 8)
 ORBIT = 3 + (1 << 8)
+POSITION = 3
 OFFBOARD = 6
 BIN = Path(os.getenv('PX4_DIR', Path.home() / 'src/PX4-Autopilot')) / 'build/px4_sitl_default/bin'
 
@@ -62,7 +63,7 @@ class Sitl:
                     self.armed = bool(packet.base_mode & mav.MAV_MODE_FLAG_SAFETY_ARMED)
 
     def mode_request(self, mode):
-        if mode not in ('offboard', 'auto:loiter') or not self.proc.exists():
+        if mode not in ('offboard', 'auto:loiter', 'posctl') or not self.proc.exists():
             raise RuntimeError('SITL session unavailable')
         subprocess.run([BIN/'px4-commander', '--instance', str(self.instance), 'mode', mode],
                        check=True, timeout=2)
@@ -117,15 +118,21 @@ class Sitl:
             time.sleep(.04)
         raise RuntimeError('Offboard not confirmed')
 
+    def relinquish(self, mode='auto:loiter'):
+        """Return only our own Offboard session, respecting pilot mode changes."""
+        if self.requested and self.proc.exists():
+            self.read()
+            status = subprocess.check_output(
+                [BIN/'px4-commander', '--instance', str(self.instance), 'status'],
+                text=True, timeout=2)
+            # Ignore the separate "user intended navigation mode" status line.
+            if any(line.endswith('] navigation mode: Offboard') for line in status.splitlines()):
+                self.mode_request(mode)
+        self.requested = False
+
     def release(self):
         try:
-            if self.requested and self.proc.exists():
-                self.read()
-                status = subprocess.check_output(
-                    [BIN/'px4-commander', '--instance', str(self.instance), 'status'],
-                    text=True, timeout=2)
-                if any(line.endswith('] navigation mode: Offboard') for line in status.splitlines()):
-                    self.mode_request('auto:loiter')
+            self.relinquish()
         finally:
             self.link.file.close()
             self.sock.close()
