@@ -406,3 +406,29 @@ The scripts will not replace an existing wasd_target. After an abnormal
 exit, inspect the scene before removing a leftover target in Gazebo.
 
 Reference: [PX4 Offboard mode](https://docs.px4.io/main/en/flight_modes/offboard).
+
+## Controller switch for simulated camera detection
+
+With the simulated X500 disarmed, choose a maintained switch with no flight
+or QGroundControl action. Leave the sticks still. With the camera viewer
+running, start the detector in a separate interactive terminal.
+
+```bash
+./scripts/detect.sh --track --switch
+```
+
+Press Enter with the switch OFF, then again with it ON. Return it to OFF
+for standby. Repeat setup each launch. The default device is /dev/input/js0.
+Pass another path after --switch if needed. The first four axes are reserved
+for sticks. If setup detects no change, check the auxiliary channel in EdgeTX
+and verify that it reaches the joystick monitor in QGroundControl.
+
+ON runs YOLOX and ByteTrack. OFF keeps video live, clears tracks and stops
+new inference. The first activation loads the tracking worker. Disconnecting
+the controller disables detection on the next frame until detector restart.
+This input only controls image processing. It sends no flight commands.
+
+For the tested Pocket USB profile, run `./scripts/detect.sh --track --switch-axis 7`
+with the unused switch at an end position. This skips learning. The position
+at startup means OFF and the opposite end means ON. The number is a Linux
+joystick axis, not a PX4 channel. Recheck after changing EdgeTX profiles.
