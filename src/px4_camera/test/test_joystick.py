@@ -88,8 +88,15 @@ def test_independent_momentary_control(monkeypatch, hold):
     pressed = 1 if hold[0] == BUTTON else 32767
     send(ai, -32767)
     send(hold, 0)
-    prompts = iter([0, pressed, 0])
-    monkeypatch.setattr('builtins.input', lambda _: send(hold, next(prompts)))
+    monkeypatch.setattr('builtins.input', lambda _: None)
+
+    def press_and_release(*args):
+        # Both edges in one kernel read used to look like no change.
+        send(hold, pressed)
+        send(hold, 0)
+        return ([reader], [], [])
+
+    monkeypatch.setattr('px4_camera.joystick.select.select', press_and_release)
     try:
         controls = FollowControls(f'/proc/self/fd/{reader}', 7)
         try:
@@ -102,6 +109,27 @@ def test_independent_momentary_control(monkeypatch, hold):
             assert controls.read() == (True, False)
         finally:
             controls.close()
+    finally:
+        os.close(reader)
+        os.close(writer)
+
+
+@pytest.mark.parametrize('events, message', [
+    ([], 'No follow input reached Linux'),
+    ([(AXIS, 7, 32767)], 'AI switch moved'),
+    ([(AXIS, 0, 32767)], 'Flight stick moved'),
+    ([(BUTTON, 0, 1)], 'did not return'),
+    ([(BUTTON, 0, 1), (BUTTON, 1, 1)], 'Both button'),
+])
+def test_calibration_rejections(events, message):
+    from px4_camera.joystick import momentary
+    reader, writer = os.pipe2(os.O_NONBLOCK)
+    try:
+        state = {(AXIS, 7): -32767, (AXIS, 0): 0, (BUTTON, 0): 0, (BUTTON, 1): 0}
+        for kind, index, value in events:
+            os.write(writer, EVENT.pack(0, value, kind, index))
+        with pytest.raises(ValueError, match=message):
+            momentary(reader, state, (AXIS, 7), timeout=.05)
     finally:
         os.close(reader)
         os.close(writer)
