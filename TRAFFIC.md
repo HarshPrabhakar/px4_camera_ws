@@ -55,9 +55,12 @@ follow processes first. It needs the existing YOLOX weights, local SITL
 instance 0 and exclusive use of its UDP 14540 port. It does not require
 the ROS viewer or depth publisher. Existing ROS tools remain available.
 
-With the drone disarmed, place Axis 7 in the AI OFF position. At the three
-prompts press Enter with the momentary button released, then while holding
-it, then after releasing it. Keep all other controls still. Both inputs must
+With the drone disarmed, place Axis 7 in the AI OFF position. Press Enter once
+with the follow button released. When prompted, press and release it within
+30 seconds without pressing Enter again. Keep all other controls still.
+Use `./scripts/follow_road.sh --check-controls` to test without launching
+the simulator. After calibration, verify HELD and RELEASED, then exit with
+Ctrl+C. Calibrate again when starting the full launcher. Both inputs must
 be unused by QGroundControl. If no change registers, check the EdgeTX
 channel monitor. In a dedicated simulator model, assign the momentary
 switch as the source of a free mix such as CH9 in Classic USB mode. Check
