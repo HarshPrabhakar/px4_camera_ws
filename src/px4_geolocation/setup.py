@@ -1,0 +1,13 @@
+from setuptools import setup
+
+setup(
+    name='px4_geolocation', version='0.1.0', packages=['px4_geolocation'],
+    data_files=[
+        ('share/ament_index/resource_index/packages', ['resource/px4_geolocation']),
+        ('share/px4_geolocation', ['package.xml']),
+    ],
+    install_requires=['setuptools'],
+    entry_points={'console_scripts': [
+        'register_depth = px4_geolocation.registration_node:main',
+    ]},
+)
