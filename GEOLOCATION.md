@@ -5,7 +5,7 @@
 - [x] 0. Audit and baseline
 - [x] 1. Camera calibration and RGB-depth registration
 - [x] 2. Camera-relative 3D measurements from tracked detections
-- [ ] 3. Time-aligned drone pose
+- [x] 3. Time-aligned drone pose
 - [ ] 4. World coordinates
 - [ ] 5. WGS84 coordinates
 - [ ] 6. Independent ground-truth evaluation
@@ -261,3 +261,92 @@ If the overlay is blank, verify Gazebo is playing and inspect
 Confirm tracking and AI are enabled. Check that all nodes share the same RGB
 source and ROS domain. A visible box without valid range can be outside the
 depth field of view or contain too few consistent returns.
+
+## Milestone 3 — drone pose at RGB exposure time
+
+Keep the original X500 and the Milestone 2 simulation, RGB, depth and registration
+terminals. The pose node needs RGB CameraInfo from registration. YOLO, flight
+control and arming are optional. The node never publishes to PX4.
+
+Run each command in a separate terminal from `~/px4_camera_ws`.
+
+| Command | Purpose |
+|---|---|
+| `./scripts/pose.sh agent` | Start one Micro XRCE-DDS Agent on UDP 8888. Skip if active |
+| `./scripts/pose.sh` | Publish PX4 estimates on /localization/drone_pose |
+| `./scripts/pose.sh --truth` | Optional Gazebo reference on /localization/drone_pose/truth |
+| `source scripts/env.sh && ros2 topic echo /localization/drone_pose --once --qos-reliability best_effort` | Inspect one DronePose |
+| `source scripts/env.sh && /usr/bin/python3 scripts/check_pose.py` | Compare both live streams over 15 seconds |
+
+Use Ctrl+C to stop individual components. The installed agent and px4_msgs are
+in `~/ros2_px4_ws`. Set PX4_ROS_WS if moved. Only the pose launcher sources
+this extra overlay. PX4_UXRCE_DDS_PORT overrides the agent port. Keep the
+same domain ID as SITL. The default single-vehicle /fmu namespace is required.
+
+### Data flow and frames
+
+PX4 v1.18.0-beta1-2177-g5e6c9a650a and the local px4_msgs checkout had
+identical message definitions for the following six live DDS outputs.
+
+| Topic under /fmu/out | Type under px4_msgs/msg | Use |
+|---|---|---|
+| vehicle_local_position_v1 | VehicleLocalPosition | NED position, velocity, validity and reset counters |
+| vehicle_attitude | VehicleAttitude | Body FRD to NED quaternion and reset counter |
+| vehicle_global_position | VehicleGlobalPosition | Preceding drone fix and altitude above mean sea level |
+| estimator_status_flags | EstimatorStatusFlags | Tilt and yaw alignment and filter fault flags |
+| timesync_status | TimesyncStatus | DDS clock offset |
+| vehicle_odometry | VehicleOdometry | Verified during inspection, redundant for this node |
+
+The PX4 serializer adjusts timestamp and timestamp_sample to the agent clock.
+For this synchronized SITL setup, simulation ns = (sample us + DDS estimated
+offset us) × 1000. Only DDS time reports are accepted. Keep PX4 time sync
+enabled. Other time domains require revalidation. The node looks up the
+exposure from /camera/rgb/camera_info (sensor_msgs/msg/CameraInfo), also
+used by Milestone 2. Match object and drone messages by exact stamp, never
+by arrival order. The frame IDs deliberately differ.
+
+For position and velocity, (east, north, up) = (east, north, -down) after
+swapping the first two NED components. Body axes change from forward/right/down
+to forward/left/up. The orientation is R(ENU from NED) × R(NED from FRD)
+× R(FRD from FLU). PX4 uses wxyz and ROS uses xyzw. For a fractional time
+f between two samples, position = p0 + f × (p1 - p0). Quaternion SLERP follows
+the shortest rotation between orientations at the same fraction.
+
+Both outputs use px4_camera_interfaces/msg/DronePose. PX4 uses px4_local_enu
+and Gazebo uses baylands_enu. Their origins may differ. The separate truth
+process reads only x500_mono_cam_0 from /world/baylands/dynamic_pose/info
+(gz.msgs.Pose_V). It never supplies fallback data to the estimator. Velocity
+and geographic fixes are unavailable in truth mode. Check the validity flags.
+The drone fix is independent of object coordinates.
+
+Histories retain 256 samples per stream. At most 16 camera requests wait up
+to 350 ms wall time or one third of a second of newer RGB data. Interpolation
+requires bracketing samples within 100 ms and matching reset counters.
+Stale or invalid motion, unaligned or faulty filter status, missing sync and
+missing brackets suppress output. Health status expires after 2 simulation
+seconds. A global fix older than 500 ms becomes invalid without blocking local
+pose. The health flag reports these checks only and is no flight readiness test.
+
+### Verification and troubleshooting
+
+The live moving Baylands test saw 263 RGB messages, 217 PX4 poses and 219
+Gazebo poses including startup. All 217 PX4 stamps matched RGB and Gazebo.
+210 matched localization messages as well. Sampled logs showed no tracks.
+Maximum interpolation interval was 24 ms and median attitude disagreement
+was 0.449 degrees. This verifies timing and attitude agreement in one run.
+No object world transformation or absolute position accuracy is claimed.
+
+If the node waits, source scripts/env.sh and inspect
+`ros2 topic list -t | grep /fmu/out` and `ros2 topic hz /camera/rgb/camera_info`.
+Check the agent, estimator alignment, active simulation clock and topic version
+before restarting. No output while Gazebo is paused is expected. Rebuild after
+interface changes. Run `./scripts/test.sh` for regression checks.
+
+The message and CMakeLists.txt define and generate DronePose. The geolocation
+package.xml declares SciPy and setup.py registers drone_pose. drone_pose.py
+handles timestamps, conversions and histories. pose_node.py handles transport
+and publication. scripts/pose.sh selects the agent or pose mode. test_drone_pose.py
+covers math and rejection rules. scripts/check_pose.py validates live streams.
+
+References include the [PX4 ROS 2 guide](https://docs.px4.io/main/en/ros2/user_guide)
+and [uXRCE-DDS guide](https://docs.px4.io/main/en/middleware/uxrce_dds).
