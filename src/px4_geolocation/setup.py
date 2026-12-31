@@ -10,5 +10,6 @@ setup(
     entry_points={'console_scripts': [
         'register_depth = px4_geolocation.registration_node:main',
         'localize_objects = px4_geolocation.localization_node:main',
+        'drone_pose = px4_geolocation.pose_node:main',
     ]},
 )
