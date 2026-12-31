@@ -9,6 +9,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/CameraBoxArray.msg"
   "msg/CameraObject.msg"
   "msg/CameraObjectArray.msg"
+  "msg/DronePose.msg"
   DEPENDENCIES std_msgs geometry_msgs)
 ament_export_dependencies(rosidl_default_runtime)
 ament_package()
