@@ -11,5 +11,6 @@ setup(
         'register_depth = px4_geolocation.registration_node:main',
         'localize_objects = px4_geolocation.localization_node:main',
         'drone_pose = px4_geolocation.pose_node:main',
+        'world_objects = px4_geolocation.world_node:main',
     ]},
 )
