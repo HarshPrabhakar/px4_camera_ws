@@ -30,18 +30,21 @@ class Registration:
         return result
 
 
-def sample_box(registered, box, minimum=5):
+def sample_box(registered, box, minimum=5, limits=(0., np.inf)):
     """Median axial Z and inlier count in a box's central third, or None."""
     x, y, right, bottom = box
     if not 0 <= x < right <= registered.shape[1] or not 0 <= y < bottom <= registered.shape[0]:
         return None
     dx, dy = (right-x)//3, (bottom-y)//3
     patch = registered[y+dy:bottom-dy, x+dx:right-dx]
-    values = patch[np.isfinite(patch) & (patch > 0)]
+    values = patch[np.isfinite(patch) & (patch > limits[0]) & (patch < limits[1])]
     if values.size < minimum:
         return None
     median = np.median(values)
     delta = np.abs(values-median)
+    # Do not average two equally supported, widely separated surfaces.
+    if np.median(delta) > max(.25, .10*median):
+        return None
     good = values[delta <= max(.05, 3*1.4826*np.median(delta))]
     if good.size < minimum:
         return None
