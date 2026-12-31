@@ -4,7 +4,7 @@
 
 - [x] 0. Audit and baseline
 - [x] 1. Camera calibration and RGB-depth registration
-- [ ] 2. Camera-relative 3D measurements from tracked detections
+- [x] 2. Camera-relative 3D measurements from tracked detections
 - [ ] 3. Time-aligned drone pose
 - [ ] 4. World coordinates
 - [ ] 5. WGS84 coordinates
@@ -163,3 +163,101 @@ have not been verified in this check.
 
 References include [Gazebo CameraSensor](https://gazebosim.org/api/sensors/8/classgz_1_1sensors_1_1CameraSensor.html)
 and the [ROS CameraInfo message](https://github.com/ros2/common_interfaces/blob/jazzy/sensor_msgs/msg/CameraInfo.msg).
+
+## Milestone 2 — measure tracked objects in camera coordinates
+
+Use the existing X500 in Baylands. This pipeline observes the simulation.
+It sends no flight commands and needs neither arming nor a follow controller.
+Run each row in a separate Bash terminal from `~/px4_camera_ws`. Skip services
+already running and restart any pre-upgrade detector after the build.
+
+| Terminal | Command | Purpose |
+|---|---|---|
+| 1 | `./scripts/sim.sh` | Start PX4 and Baylands |
+| 2 | `./scripts/view.sh --headless` | Publish full-resolution RGB |
+| 3 | `./scripts/depth.sh` | Mount or verify the depth rig and publish depth |
+| 4 | `./scripts/register_depth.sh --headless` | Align depth with RGB |
+| 5 | `./scripts/detect.sh --track --headless` | Run one YOLOX-S worker and ByteTrack |
+| 6 | `./scripts/localization.sh` | Show measurements. Q or Escape closes this node |
+| 7 | `source scripts/env.sh && /usr/bin/python3 scripts/field.py spawn` | Optional stationary targets in an empty field |
+| 8 | `source scripts/env.sh && ros2 topic echo /localization/objects/camera --once --qos-reliability best_effort` | Inspect one result |
+
+For the existing controller mapping, append `--switch-axis 7` to terminal 5
+and enable AI with the switch. Use only one detector. QGroundControl is optional.
+Use `./scripts/localization.sh --headless` for ROS output without a window.
+
+### How a pixel becomes a measurement
+
+The detector publishes full-size boxes on `/perception/detections` and confirmed
+IDs on `/perception/tracks` using CameraBoxArray. Zero means untracked. IDs are
+local to the tracking session. The timestamp belongs to the actual inference
+input. Predicted display frames do not create new depth measurements.
+
+The localizer joins tracks, `/camera/rgb/camera_info` and
+`/camera/depth_registered/image_raw` by exact RGB timestamp. Registration
+already allows up to 17 ms between original sensor exposures. Bounded buffers
+drop unmatched frames. The optional overlay uses the corresponding
+`/camera/image_raw` and publishes `/localization/image` in BGR8.
+
+For each box, use the central third to sample registered depth. Reject missing
+and out-of-range values and use median absolute deviation to reject outliers.
+Require at least five inliers. With focal lengths fx, fy and principal point
+cx, cy from CameraInfo, use the following equations.
+
+```text
+u = (left + right) / 2              v = (top + bottom) / 2
+Z = robust forward depth in metres
+X = (u - cx) * Z / fx               Y = (v - cy) * Z / fy
+range = sqrt(X² + Y² + Z²)          horizontal_m = sqrt(X² + Z²)
+horizontal_rad = atan2(X, Z)        vertical_rad = atan2(Y, Z)
+```
+
+Positive X points right, Y down and Z forward. The horizontal plane here
+tilts with the camera. The range estimates a visible surface along the box
+centre ray. Occlusions or a box containing mostly background can bias it.
+CameraObjectArray keeps the box, ID, confidence, angles and support count.
+Check `valid` before consuming XYZ or distances. Invalid values are NaN.
+AI off produces disabled output. No world pose or GPS data is used.
+
+### File guide
+
+- `src/px4_camera_interfaces` defines individual boxes and measurements in
+  CameraBox.msg and CameraObject.msg. CameraBoxArray.msg and CameraObjectArray.msg
+  group them by exposure. CMakeLists.txt generates bindings and package.xml
+  declares dependencies. scripts/build.sh builds dependencies first.
+- In px4_camera, package.xml adds the interface dependency, tracking.py keeps
+  the inference timestamp and IDs, detector.py publishes both box streams and
+  test_perception.py checks their association.
+- In px4_geolocation, package.xml declares ROS dependencies and setup.py registers
+  localize_objects. depth_registration.py filters depth, object_localization.py
+  computes measurements, localization_node.py synchronizes and renders results,
+  and test_localization.py exercises geometry, pairing and invalid input.
+- scripts/localization.sh launches the node. scripts/check_registration.py
+  provides the isolated camera scene. scripts/check_localization.py exercises
+  the complete vision pipeline with a moving pedestrian and a stationary SUV.
+
+### Verification and troubleshooting
+
+```bash
+cd ~/px4_camera_ws
+./scripts/build.sh
+./scripts/test.sh
+source scripts/env.sh
+/usr/bin/python3 scripts/check_registration.py
+/usr/bin/python3 scripts/check_localization.py
+```
+
+The isolated check requires the cached meshes and detection model. Only the
+test scene moves a model to exercise the tracker. Compare
+`build/localization_check/camera.png` and `build/localization_check/moved.png`.
+The observed run passed 78 tests. Moving the person 0.60 m right changed X
+by 0.588 m with both IDs retained. Registration still measured 1.5, 4 and 9 m
+with at most one pixel of edge error. This fixed camera test does not establish
+flight accuracy or sustained frame rate.
+
+If the overlay is blank, verify Gazebo is playing and inspect
+`ros2 topic info -v /perception/tracks` and
+`ros2 topic hz /camera/depth_registered/image_raw` after sourcing scripts/env.sh.
+Confirm tracking and AI are enabled. Check that all nodes share the same RGB
+source and ROS domain. A visible box without valid range can be outside the
+depth field of view or contain too few consistent returns.
