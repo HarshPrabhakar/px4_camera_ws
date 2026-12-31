@@ -52,7 +52,7 @@ def subscribe_truth(queue):
 
 
 def message(header, sample, truth):
-    motion, q, gap, fix, age = sample
+    motion, q, gap, fix, age, reference = sample
     out = DronePose()
     out.header.stamp = header.stamp
     out.header.frame_id = 'baylands_enu' if truth else 'px4_local_enu'
@@ -64,6 +64,9 @@ def message(header, sample, truth):
     out.global_valid = fix is not None
     out.latitude_deg, out.longitude_deg, out.altitude_amsl_m = fix or (float('nan'),)*3
     out.global_age_s = age/SECOND if fix else float('nan')
+    out.reference_valid = reference is not None
+    (out.reference_latitude_deg, out.reference_longitude_deg,
+     out.reference_altitude_amsl_m) = reference or (float('nan'),)*3
     out.interpolation_gap_s = gap/SECOND
     return out
 
