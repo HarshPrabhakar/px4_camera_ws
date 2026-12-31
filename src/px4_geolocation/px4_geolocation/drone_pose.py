@@ -67,6 +67,7 @@ class State:
         self.orientation = History()
         self.health = History()
         self.fix = History()
+        self.reference = History()
         self.offset_us = None
         self.sync_time = None
 
@@ -93,7 +94,12 @@ class State:
             if not (msg.xy_valid and msg.z_valid and msg.v_xy_valid and msg.v_z_valid
                     and np.isfinite(value).all()):
                 value = None
-            epoch = (msg.xy_reset_counter, msg.z_reset_counter, msg.vxy_reset_counter,
+            reference = None
+            if (msg.xy_global and msg.z_global and abs(msg.ref_lat) <= 90
+                    and abs(msg.ref_lon) <= 180 and np.isfinite(msg.ref_alt)):
+                reference = (msg.ref_lat, msg.ref_lon, msg.ref_alt)
+            self.reference.add(t, reference)
+            epoch = (reference, msg.xy_reset_counter, msg.z_reset_counter, msg.vxy_reset_counter,
                      msg.vz_reset_counter, msg.heading_reset_counter)
             self.motion.add(t, value, epoch)
         elif key == 'orientation':
@@ -123,4 +129,5 @@ class State:
         if motion is None or orientation is None:
             return None
         fix, age = self.fix.previous(t, SECOND//2)
-        return motion[0], orientation[0], max(motion[1], orientation[1]), fix, age
+        reference, _ = self.reference.previous(t, MAX_GAP)
+        return motion[0], orientation[0], max(motion[1], orientation[1]), fix, age, reference
