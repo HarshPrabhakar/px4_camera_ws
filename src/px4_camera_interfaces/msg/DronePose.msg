@@ -13,3 +13,8 @@ float64 global_age_s
 # True only for an aligned PX4 estimate with valid local state and no filter faults.
 bool estimator_healthy
 float64 interpolation_gap_s
+# Geographic reference of PX4 local zero, distinct from the current drone fix.
+bool reference_valid
+float64 reference_latitude_deg
+float64 reference_longitude_deg
+float64 reference_altitude_amsl_m
