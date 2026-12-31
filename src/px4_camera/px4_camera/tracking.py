@@ -30,6 +30,7 @@ class Tracking:
         self.backend = 'Start'
         self.busy = True
         self.discard_pending = False
+        self.pending_header = self.completed = None
         self.results = deque()
         self.last_stamp = None
         self.hz = 0.0
@@ -47,17 +48,19 @@ class Tracking:
         """Keep the worker warm but discard tracks and any in-flight prediction."""
         self.discard_pending = self.worker is not None and self.busy
         self.tracker.tracks.clear()
+        self.pending_header = self.completed = None
         self.results.clear()
         self.hz = 0.0
         self.last_stamp = None
 
-    def process(self, image, stamp):
+    def process(self, image, stamp, header=None):
+        self.completed = None
         if self.worker is None:
             self.start(image)
         if self.frame.shape != image.shape:
             raise RuntimeError('Camera dimensions changed. Restart tracking.')
         if self.last_stamp is not None and stamp < self.last_stamp:
-            self.tracker.tracks.clear()
+            self.pause()
         self.last_stamp = stamp
         if self.pipe.poll():
             try:
@@ -70,12 +73,18 @@ class Tracking:
                 self.discard_pending = False
             elif result[0] != 'ready' and result[0] <= stamp:
                 self.tracker.update(result[2], result[0])
+                # Only emit measurements at the actual inference time. Keep the
+                # nanosecond header rather than converting a float back to ROS time.
+                if self.pending_header is not None and stamp-result[0] <= .35:
+                    tracks = self.tracker.visible(result[0], image.shape[1], image.shape[0])
+                    self.completed = self.pending_header, result[2], tracks
                 self.results.append(time.monotonic())
         if not self.worker.is_alive():
             raise RuntimeError('YOLO worker stopped')
         # Only overwrite shared pixels after the previous inference has completed.
         if not self.busy:
             np.copyto(self.frame, image)
+            self.pending_header = header
             self.pipe.send(stamp)
             self.busy = True
         now = time.monotonic()
