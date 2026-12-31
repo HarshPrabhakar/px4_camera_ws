@@ -17,7 +17,7 @@ class Camera:
     hfov: float
     near: float
     far: float
-    origin: tuple  # metres, Gazebo body frame
+    origin: tuple  # metres, merged Gazebo model frame
 
     @property
     def focal(self):
