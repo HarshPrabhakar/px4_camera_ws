@@ -11,6 +11,7 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.signals import SignalHandlerOptions
 from rclpy.qos import QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import Image
+from px4_camera_interfaces.msg import CameraBox, CameraBoxArray
 
 from .yolo import Yolo
 
@@ -67,6 +68,15 @@ def annotate(image, detections, fps=0.0, backend='CPU', yolo_hz=None):
     return summary
 
 
+def box_array(header, shape, boxes, enabled=True):
+    msg = CameraBoxArray(header=header, height=shape[0], width=shape[1], enabled=enabled)
+    for label, score, (x, y, right, bottom), *identity in boxes:
+        msg.boxes.append(CameraBox(label=label, confidence=float(score),
+                                   track_id=identity[0] if identity else 0,
+                                   left=x, top=y, right=right, bottom=bottom))
+    return msg
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('model')
@@ -105,6 +115,8 @@ def main():
     node = rclpy.create_node('x500_yolo')
     qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
     output = node.create_publisher(Image, '/camera/yolo/image', qos)
+    raw_boxes = node.create_publisher(CameraBoxArray, '/perception/detections', qos)
+    tracks = node.create_publisher(CameraBoxArray, '/perception/tracks', qos) if args.track else None
     last_frame = time.monotonic()
     last_report = 0.0
     opened = False
@@ -128,14 +140,26 @@ def main():
             if active != enabled:
                 node.get_logger().info('AI ON' if active else 'AI OFF')
             enabled = active
+        measured = None
         if not enabled:
             detections = []
+            measured = msg.header, [], []
         elif args.track:
             stamp = msg.header.stamp
             timestamp = stamp.sec + stamp.nanosec * 1e-9
-            detections = model.process(image, timestamp)
+            detections = model.process(image, timestamp, msg.header)
+            measured = model.completed
         else:
             detections = model.detect(image, args.confidence)
+            measured = msg.header, detections, []
+        if measured is not None:
+            header, boxes, confirmed = measured
+            # Tracking uses weaker candidates internally for association.
+            if raw_boxes.get_subscription_count():
+                strong = [box for box in boxes if box[1] >= args.confidence]
+                raw_boxes.publish(box_array(header, image.shape, strong, enabled))
+            if tracks is not None and tracks.get_subscription_count():
+                tracks.publish(box_array(header, image.shape, confirmed, enabled))
         backend = model.backend
         if switch:
             backend = f'AI ON {backend}' if enabled else 'AI OFF'
