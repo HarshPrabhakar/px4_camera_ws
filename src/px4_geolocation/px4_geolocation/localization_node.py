@@ -25,7 +25,8 @@ VIEW = '/localization/image'
 
 class ExactFrames:
     """Bounded join in capture time. A join consumes the frame, never reuses it."""
-    def __init__(self, names, capacity=8):
+    def __init__(self, names, capacity=8, frames=None):
+        self.frames = frames or {key: FRAMES['rgb'] for key in names}
         self.names = names
         self.capacity = capacity
         self.queues = {name: OrderedDict() for name in names}
@@ -34,8 +35,8 @@ class ExactFrames:
 
     def add(self, name, msg):
         t = stamp(msg)
-        if msg.header.frame_id != FRAMES['rgb']:
-            raise ValueError(f'{name} must use the RGB optical frame')
+        if msg.header.frame_id != self.frames[name]:
+            raise ValueError(f'{name} must use frame {self.frames[name]}')
         if t < self.latest.get(name, t):
             for queue in self.queues.values():
                 queue.clear()
