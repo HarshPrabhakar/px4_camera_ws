@@ -61,6 +61,7 @@ def test_clock_and_health():
               x=1, y=2, z=3, vx=4, vy=5, vz=6, xy_valid=True, z_valid=True,
               v_xy_valid=True, v_z_valid=True, xy_reset_counter=0, z_reset_counter=0,
               vxy_reset_counter=0, vz_reset_counter=0, heading_reset_counter=0,
+              xy_global=True, z_global=True, ref_lat=37.1, ref_lon=-122., ref_alt=38.,
               lat=37., lon=-122., alt=30., lat_lon_valid=True, alt_valid=True)
     for key in ['motion', 'orientation', 'fix']:
         state.update(key, msg)
@@ -78,6 +79,7 @@ def test_clock_and_health():
     sample = state.at(SECOND+1_000_000)
     np.testing.assert_allclose(sample[0], [2, 1, -3, 5, 4, -6])
     out = message(Header(), sample, False)
+    assert out.reference_valid and out.reference_latitude_deg == 37.1
     assert out.global_valid and out.global_age_s == .001 and out.estimator_healthy
     sync.estimated_offset += 100_000
     state.sync(sync)
