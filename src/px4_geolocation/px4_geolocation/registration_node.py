@@ -117,7 +117,7 @@ def main():
     for name, cam in cameras.items():
         print(f'{name}: {cam.width}x{cam.height} f={cam.focal:.3f} px '
               f'FOV={math.degrees(cam.hfov):.3f} x {math.degrees(cam.vfov):.3f} deg '
-              f'body={cam.origin}', flush=True)
+              f'model={cam.origin}', flush=True)
     rgb, depth = cameras['rgb'], cameras['depth']
     project = Registration(depth, rgb)
     pairs = Pairs(args.sync_ms)
