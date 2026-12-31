@@ -37,9 +37,9 @@ def fixture(path):
     ET.ElementTree(world).write(path)
 
 
-def run(tmp):
+def run(tmp, scene=fixture, check=None):
     path = tmp/'fixture.sdf'
-    fixture(path)
+    scene(path)
     os.environ.update(GZ_PARTITION='reg_'+uuid.uuid4().hex, GZ_CAMERA_TOPIC=RGB_TOPIC,
                       ROS_DOMAIN_ID=str(40+uuid.uuid4().int % 55), ROS_AUTOMATIC_DISCOVERY_RANGE='LOCALHOST',
                       ROS_LOG_DIR=str(tmp))
@@ -83,7 +83,10 @@ def run(tmp):
         launch('./scripts/view.sh', '--headless')
         launch('/usr/bin/python3', '-m', 'px4_camera.depth')
         launch('./scripts/register_depth.sh', '--headless')
-        verify_ros(cameras)
+        if check is None:
+            verify_ros(cameras)
+        else:
+            check(launch)
         registration = processes[-1]
         registration.send_signal(signal.SIGINT)
         if registration.wait(8) != 0:
