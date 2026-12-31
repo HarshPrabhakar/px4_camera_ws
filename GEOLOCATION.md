@@ -6,7 +6,7 @@
 - [x] 1. Camera calibration and RGB-depth registration
 - [x] 2. Camera-relative 3D measurements from tracked detections
 - [x] 3. Time-aligned drone pose
-- [ ] 4. World coordinates
+- [x] 4. World coordinates
 - [ ] 5. WGS84 coordinates
 - [ ] 6. Independent ground-truth evaluation
 - [ ] 7. Filtering and velocity
@@ -85,7 +85,7 @@ editable camera constants. The package reads the PX4 checkout's
 `models/x500_mono_cam_d435/model.sdf`. It supports the current parallel,
 undistorted pinhole cameras and rejects rotated mounts or custom lenses.
 
-| Camera | Size | HFOV × VFOV (degrees) | fx = fy (px) | cx, cy (px) | Body origin in metres (forward, left, up) |
+| Camera | Size | HFOV × VFOV (degrees) | fx = fy (px) | cx, cy (px) | Model-frame position in metres (forward, left, up) |
 |---|---|---|---:|---|---|
 | RGB | 1280×960 | 99.695 × 83.274 | 539.936 | 640, 480 | 0.120, 0.030, 0.242 |
 | Depth and left | 848×480 | 87.000 × 56.485 | 446.803 | 424, 240 | 0.136, 0.055, 0.207 |
@@ -350,3 +350,108 @@ covers math and rejection rules. scripts/check_pose.py validates live streams.
 
 References include the [PX4 ROS 2 guide](https://docs.px4.io/main/en/ros2/user_guide)
 and [uXRCE-DDS guide](https://docs.px4.io/main/en/middleware/uxrce_dds).
+
+## Milestone 4 — world coordinates of observed surfaces
+
+Use the normal Baylands SDF and original X500. Build once with
+`./scripts/build.sh` and restart any older pose consumers because DronePose
+has new fields. From `~/px4_camera_ws` run each row in its own terminal,
+skipping running services. No arming, joystick or flight controller is required
+for a stationary test.
+
+| Terminal | Command |
+|---|---|
+| 1 | `./scripts/sim.sh` |
+| 2 | `./scripts/pose.sh agent` |
+| 3 | `./scripts/view.sh --headless` |
+| 4 | `./scripts/depth.sh` |
+| 5 | `./scripts/register_depth.sh --headless` |
+| 6 | `source scripts/env.sh && /usr/bin/python3 scripts/field.py spawn` |
+| 7 | `./scripts/detect.sh --track --headless` |
+| 8 | `./scripts/localization.sh` |
+| 9 | `./scripts/pose.sh` |
+| 10 | `./scripts/world.sh` |
+| 11 | `source scripts/env.sh && ros2 topic echo /localization/objects/world --once --qos-reliability best_effort` |
+
+Append `--switch-axis 7` to terminal 7 to retain manual AI activation. Start
+with the switch off, then enable detection. Use only one detector. The existing
+window shows optical measurements. Terminal 10 periodically prints world ENU
+metres per ID. The ROS topic carries each exact match.
+
+### Frames and timestamps
+
+```text
+baylands_enu
+  └─ px4_local_enu         /tf        local reference minus world origin
+      └─ x500_base_link    /tf        PX4 body position and orientation
+          └─ x500_front_optical  /tf_static    fixed camera extrinsics
+
+/localization/drone_pose       DronePose          ─┐
+                                                  ├─ exact RGB stamp → TF2 → /localization/objects/world
+/localization/objects/camera   CameraObjectArray  ─┘                          WorldObjectArray
+```
+
+All three custom types are in px4_camera_interfaces/msg. The output frame
+is baylands_enu. Each WorldObject contains the original camera measurement
+(including box.track_id, class, confidence and optical point), valid flag and
+world position in metres. Use only valid points. Missing depth preserves the
+ID with NaN world coordinates. Disabled detection produces an empty disabled
+array when matched. The estimate refers to a visible surface. Its location can
+change with viewpoint even on a stationary vehicle.
+
+The pose node retains the time-matched VehicleLocalPosition reference
+(ref_lat, ref_lon, ref_alt) separately from the moving GPS fix. Interpolation
+across a changed reference is forbidden. The world node reads the Baylands
+spherical origin from the PX4 SDF. It converts the difference between origins
+to metres using WGS84 local east and north curvature radii and a common
+simulated altitude datum. It assumes parallel ENU axes and limits reference
+separation to 1 km. Do not override the world origin at runtime. The default
+SDF has zero heading. Missing reference, unhealthy pose or invalid rotation
+suppresses publication. This step does not calculate object GPS coordinates.
+
+Milestone 3 converts NED to ENU and FRD to FLU. Apply these conversions once.
+The merged model puts base_link at (0, 0, 0.240) and the RGB optical centre at
+(0.120, 0.030, 0.242) in model coordinates. Subtraction gives the fixed mount
+(0.120, 0.030, 0.002) relative to base_link. A point (right, down, forward)
+becomes (forward, -right, -down) in the parallel body axes. Add the mount,
+rotate by the measured body quaternion, add the local drone position and
+finally the local origin offset. Depth is already registered to RGB.
+
+The estimator uses its own TF2 buffer populated solely from calibration and
+the PX4 pose. It broadcasts the same transforms for observers. The two input
+queues retain at most 32 messages each. TF2 keeps two seconds of transforms.
+Missing exact pairs are dropped. Gazebo truth and target poses are excluded.
+The optional Milestone 3 truth topic describes the Gazebo model origin,
+which is offset from base_link. Account for that distinction when comparing.
+
+### Verification
+
+```bash
+cd ~/px4_camera_ws
+./scripts/test.sh
+source scripts/env.sh
+/usr/bin/python3 scripts/check_world.py
+```
+
+The independent sensor-only check uses a private Gazebo partition and ROS
+domain, real RGB and depth rendering, YOLOX-S and ByteTrack. It drives a
+camera fixture through seven known poses. Only the prescribed observer pose
+is provided in place of telemetry. No target poses are read. Four measurements
+per step give median positions. The recorded camera-coordinate change was
+0.470 m and maximum world displacement from the first measurement was 0.025 m
+for the same person ID. This measures repeatability with known camera poses.
+
+Separately, a disarmed PX4 Baylands test matched 146 sets of camera objects,
+PX4 pose and world objects. All seven tracks were present. A separate listener
+resolved the broadcast transform. These checks do not establish in-flight
+absolute accuracy. The PX4 launch warned about the optional GStreamer camera
+plugin and hatchback textures. Gazebo Transport delivered RGB and depth.
+
+For missing output check both inputs with `ros2 topic hz` and inspect
+`reference_valid`, `estimator_healthy` and simulation stamps. Inspect TF with
+`ros2 run tf2_ros tf2_echo baylands_enu x500_front_optical`. If the node reports
+a distant reference, confirm the default Baylands world, PX4_DIR and simulator
+origin. If the array is empty, check the AI switch and visible targets.
+
+See [PX4 VehicleLocalPosition](https://docs.px4.io/main/en/msg_docs/VehicleLocalPosition)
+and [ROS 2 TF2 Python](https://github.com/ros2/geometry2/tree/jazzy/tf2_ros_py).
