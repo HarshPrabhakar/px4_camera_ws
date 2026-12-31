@@ -9,5 +9,6 @@ setup(
     install_requires=['setuptools'],
     entry_points={'console_scripts': [
         'register_depth = px4_geolocation.registration_node:main',
+        'localize_objects = px4_geolocation.localization_node:main',
     ]},
 )
