@@ -24,6 +24,8 @@ def preflight(cfg, jobs):
             raise RuntimeError('Baylands X500 camera missing. Start scripts/sim.sh and wait for Gazebo.')
     owned = {'/camera/rgb/camera_info', '/localization/objects/camera', '/localization/objects/world',
              '/localization/objects/geographic', '/localization/objects/filtered', '/localization/health'}
+    if 'people' in jobs:
+        owned.add('/perception/people')
     for job, topic in [('rgb', '/camera/image_raw'), ('depth', '/camera/depth/image_raw'),
                        ('pose', '/localization/drone_pose'), ('detector', '/perception/tracks')]:
         if job in jobs:
@@ -54,6 +56,8 @@ def start(context):
         if value != 'config':
             cfg[key] = yaml.safe_load(value)
     jobs = plan(cfg)
+    if LaunchConfiguration('perception').perform(context) == 'true':
+        jobs['people'] = ['perception.sh']
     preflight(cfg, jobs)
     commands = {k: [str(ROOT/'scripts'/v[0]), *v[1:]] for k, v in jobs.items()}
     if 'rgb' in jobs:
@@ -70,6 +74,8 @@ def start(context):
 
 def generate_launch_description():
     args = [DeclareLaunchArgument('config', default_value=str(ROOT/'config/geolocation.yaml'))]
+    args.append(DeclareLaunchArgument('perception', default_value='true', choices=['true', 'false'],
+                                      description='Publish read-only matched person observations'))
     for key, choices in [('mode', ['live', 'console', 'replay']),
                          ('headless', ['true', 'false']), ('agent', ['true', 'false'])]:
         args.append(DeclareLaunchArgument(key, default_value='config', choices=['config', *choices]))
