@@ -17,14 +17,22 @@ BODY = 'x500_base_link'
 RGB = FRAMES['rgb']
 
 
-def calibration(px4, rig):
+def baylands_origin(px4):
     gz = Path(px4)/'Tools/simulation/gz'
     coords = ET.parse(gz/'worlds/baylands.sdf').find('world/spherical_coordinates')
-    if (coords.findtext('surface_model') != 'EARTH_WGS84'
+    if (coords is None or coords.findtext('surface_model') != 'EARTH_WGS84'
             or coords.findtext('world_frame_orientation') != 'ENU'
             or float(coords.findtext('heading_deg', '0')) != 0):
         raise ValueError('Expected unrotated WGS84 Baylands ENU')
     origin = tuple(float(coords.findtext(k)) for k in ('latitude_deg', 'longitude_deg', 'elevation'))
+    if not np.isfinite(origin).all() or abs(origin[0]) > 90 or abs(origin[1]) > 180:
+        raise ValueError('Invalid Baylands geographic reference')
+    return origin
+
+
+def calibration(px4, rig):
+    origin = baylands_origin(px4)
+    gz = Path(px4)/'Tools/simulation/gz'
     # The merged x500_base model and mono_cam are siblings in model coordinates.
     models = gz/'models'
     base = ET.parse(models/'x500_base/model.sdf').find('model')
