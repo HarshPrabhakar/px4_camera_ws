@@ -12,7 +12,7 @@
 - [x] 7. Filtering and velocity
 - [x] 8. [RViz2 and visualization](#milestone-8--rviz2-and-visualization)
 - [x] 9. Performance profiling and optimization
-- [ ] 10. Final integration
+- [x] 10. Final integration
 
 ## Milestone 1 — run on the existing X500
 
@@ -1062,3 +1062,208 @@ from live perception. No new accuracy claim is made.
   holes and invalid layouts.
 - reports/milestone9/before.csv and after.csv hold the measured summaries.
   GEOLOCATION.md stores the checklist, results and restart procedure.
+
+## Milestone 10 — unified geolocation
+
+The earlier workflow used separate terminals for each stage. ROS 2 launch
+now supervises the geolocation processes together. The existing simulator,
+manual controls and desktop console remain independent. No flight command
+publisher, arming action or replacement vehicle is included.
+
+### Start and stop
+
+Use separate terminals in ~/px4_camera_ws. On a fresh checkout run
+`./scripts/build.sh` first. Keep the existing PX4 checkout, ROS overlay,
+model assets and simulation calibration described above.
+
+| Terminal | Command |
+|---|---|
+| 1 | `./scripts/sim.sh` and wait for the X500 camera |
+| 2 | `~/Downloads/QGroundControl-x86_64.AppImage` if desired |
+| 3 | `./scripts/geolocation.sh` |
+| 4 | `source scripts/env.sh && /usr/bin/python3 scripts/traffic.py --near` |
+| 5 | `source scripts/env.sh && ros2 topic echo /localization/health --once` |
+
+For the seven stationary reference targets, replace terminal 4 with
+`source scripts/env.sh && /usr/bin/python3 scripts/field.py spawn`.
+Only those named models support the optional truth layer. Detection starts
+enabled by default. To control it by a previously configured switch, set
+switch_axis to the matching auxiliary axis in config/geolocation.yaml,
+start with the switch off and use live mode. A switch enables visual
+detection only. Fly manually in simulation as before.
+
+- Existing console RGB and tracking publishers → run
+  `./scripts/geolocation.sh mode:=console`. Leave the console running.
+- Existing Micro XRCE-DDS Agent → append `agent:=false`. The default agent
+  uses UDP 8888. The pose launcher uses the matching px4_msgs overlay.
+- No windows → append `headless:=true`. Marker topics remain available.
+- Custom settings → `./scripts/geolocation.sh config:="$PWD/config/geolocation.yaml"`.
+  Copy the file and change the path for a personal profile. YAML sets the
+  mode, agent, display, device, confidence, switch, registration tolerance,
+  filter measurement standard deviation and wall-time warning threshold.
+  CLI mode, agent and headless values override the file. Use
+  `./scripts/geolocation.sh --show-args` to inspect options.
+- Stop with Ctrl+C. A required process exiting also closes the launch group.
+  The launcher never stops external processes. A managed DDS agent can show
+  exit code -2 after an intentional SIGINT. Investigate any earlier exit.
+  Closing a required viewer can stop the group. The independent terminals
+  in Milestone 8 remain available for per-node debugging.
+
+### Final architecture and contracts
+
+```text
+Baylands X500 RGB ── viewer ─┬─ YOLOX-S → ByteTrack ── stamped boxes ─┐
+                             └─ RGB calibration ──────────────────────┤
+X500 D435 depth ── depth bridge → RGB registration ───────────────────┤
+                                                 exact stamp join → camera XYZ
+PX4 SITL → DDS agent → synchronized vehicle pose ─────────────────────┤
+                                                        TF2 → world ENU
+                                                           ├─ simulated WGS84
+                                                           └─ filter → velocity
+pose + filtered objects → RViz markers       filtered + WGS84 → optional panel
+Gazebo mesh hits → optional validation display only
+CameraInfo + tracks + pose + results → /localization/health
+```
+
+| Contract | Where to find the complete definition |
+|---|---|
+| RGB, depth images, both CameraInfo streams and registered depth | Milestone 1, Data flow and timestamp contract |
+| /perception/detections and /perception/tracks (CameraBoxArray), /localization/objects/camera (CameraObjectArray), /localization/image (Image) | Milestone 2 |
+| /camera/yolo/image (sensor_msgs/msg/Image) | Native annotated BGR8, sent on demand |
+| /fmu/out inputs, /localization/drone_pose (DronePose), optional /localization/drone_pose/truth | Milestone 3 |
+| /tf and /tf_static (tf2_msgs/msg/TFMessage), /localization/objects/world (WorldObjectArray) | Milestone 4 |
+| /localization/objects/geographic (GeographicObjectArray) | Milestone 5 |
+| /localization/objects/filtered (FilteredObjectArray) | Milestone 7 |
+| /localization/airframe, markers, trajectories, ground_truth and diagnostics | Milestone 8, Data flow and interpretation |
+| /localization/health (diagnostic_msgs/msg/DiagnosticArray) | 2 Hz wall-time freshness of seven streams |
+
+Custom messages use px4_camera_interfaces/msg. The calibrated parallel pinhole
+cameras use x500_d435_depth_optical and x500_front_optical (right, down,
+forward). For each pixel, X=(u−cx)Z/fx and Y=(v−cy)Z/fy. Translate the depth
+point into RGB optics, project it, and retain the nearest valid Z. Take the
+robust central depth and back-project the box centre. Range is the Euclidean
+length of that point. It describes a visible surface. The object centre can
+lie behind it.
+
+PX4 NED becomes ENU by swapping north/east and negating down. Body FRD
+becomes FLU by negating right/down. The fixed optical transform, synchronized
+body rotation and translation, and local origin offset give the chain
+baylands_enu ← px4_local_enu ← x500_base_link ← x500_front_optical.
+Geographic conversion uses inverse topocentric ENU → ECEF → WGS84 with
+ellipsoidal height. See Milestones 1–5 for intrinsics, mount offsets, timing,
+datum assumptions and exact equations. Milestone 7 describes filtering,
+velocity, covariance and prediction limits. Replay supplies the same stamped
+pose contract without PX4 or external truth.
+
+### Record and replay
+
+With the live pipeline running, record only the three inputs needed for
+reprocessing. Raw images alone can reach about 159 MB/s at 30 Hz. Check
+free disk space and keep captures short. Stop recording with Ctrl+C.
+
+```bash
+cd ~/px4_camera_ws
+source scripts/camera_env.sh
+mkdir -p build/bags
+ros2 bag record -s mcap -o build/bags/run01 --topics \
+  /camera/image_raw /camera/depth/image_raw /localization/drone_pose
+```
+
+Pick a new output directory each time. Check message counts with
+`ros2 bag info build/bags/run01`. Use an unused ROS domain for both playback
+terminals. Wait for the launcher's waiting message before starting playback.
+
+**Replay terminal 1**
+
+```bash
+cd ~/px4_camera_ws
+export ROS_DOMAIN_ID=79
+./scripts/geolocation.sh mode:=replay
+```
+
+**Replay terminal 2**
+
+```bash
+cd ~/px4_camera_ws
+source scripts/camera_env.sh
+export ROS_DOMAIN_ID=79
+ros2 bag play build/bags/run01 --read-ahead-queue-size 6 \
+  --qos-profile-overrides-path config/geolocation_playback.yaml
+```
+
+Replay skips the simulator bridges, live pose, DDS agent, physical switch and
+Gazebo truth. Original sensor timestamps are preserved. The health timer uses
+wall time, so paused replay intentionally reports stale streams. Reduce the
+playback rate with `--rate 0.5` if the workstation drops messages.
+
+### Diagnostics and recovery
+
+```bash
+cd ~/px4_camera_ws
+source scripts/env.sh
+gz topic -l | grep '/image$'
+/usr/bin/python3 scripts/stereo.py status
+ros2 topic list -t
+ros2 topic info -v /camera/image_raw
+ros2 topic echo /localization/health --once
+ros2 topic hz /localization/objects/geographic
+```
+
+The health topic reports Streaming, AI off, or Waiting for the missing
+streams. Streaming means fresh messages, including empty object arrays.
+Inspect each object's valid flag before using coordinates. CameraInfo
+timestamps monitor RGB and depth without another full-image subscription.
+Frozen timestamps time out. Missing depth prevents new 3D joins. Missing
+healthy PX4 pose prevents new world transforms. The filter expires stale
+tracks and RViz removes old markers. Restoring fresh inputs permits new
+measurements. Restart the group after a bridge exits or a camera topic changes.
+For duplicate publishers use the matching mode or stop the redundant node.
+For pose warnings check the estimator, overlay, agent port and domain.
+For replay stalls source camera_env.sh and use the playback QoS file.
+
+### Verification and file guide
+
+```bash
+cd ~/px4_camera_ws
+./scripts/build.sh
+./scripts/test.sh
+source scripts/env.sh
+/usr/bin/python3 scripts/check_geolocation.py
+```
+
+The integration check uses an isolated Gazebo sensor fixture, a known static
+pose, temporary MCAP and a separate ROS domain. It replays twice at 5 Hz,
+requires a valid geographic fix and position marker, stops playback to
+check stale input warnings and verifies shutdown. It needs Gazebo rendering,
+cached SUV and standing-person assets, rosbag2 with MCAP and temporary storage.
+The 5 Hz pace is a test setting. It is not a throughput result.
+
+- scripts/geolocation.sh loads the workspace. launch/geolocation.launch.py
+  checks prerequisites and duplicate publishers, starts the selected jobs
+  and supervises shutdown. The launch file is workspace-relative.
+- config/geolocation.yaml sets the stack defaults. config/geolocation_playback.yaml
+  bounds playback queues and specifies best-effort sensor delivery.
+- src/px4_geolocation/px4_geolocation/stack.py validates settings, selects
+  processes and publishes diagnostics. package.xml declares dependencies.
+- src/px4_geolocation/test/test_stack.py checks plans, invalid configuration
+  and stream freshness. scripts/check_geolocation.py implements the MCAP test.
+- .vscode/tasks.json adds live, console, headless replay and integration tasks.
+  README.md gives the short startup sequence. GEOLOCATION.md is this runbook.
+
+The existing [accuracy report](reports/milestone6/README.md) measured
+18.6 cm mean 3D surface error over 854 static Baylands samples. See
+Milestone 9 for separate throughput numbers and the shared-GPU caveat.
+This integration adds no new accuracy or 30 Hz inference claim.
+
+References include the [PX4 ROS 2 guide](https://docs.px4.io/main/en/ros2/user_guide),
+[Gazebo Harmonic documentation](https://gazebosim.org/docs/harmonic/),
+[ROS 2 Jazzy launch event handlers](https://github.com/ros2/ros2_documentation/blob/jazzy/source/Tutorials/Intermediate/Launch/Using-Event-Handlers.rst)
+and [rosbag2 Jazzy instructions](https://github.com/ros2/rosbag2/blob/jazzy/README.md).
+
+**Milestone 10 checkpoint.** All three packages built. 154 tests passed with
+three protobuf deprecation warnings. Both MCAP passes produced geographic
+fixes and 3D markers, reported input loss and shut down cleanly. A separate
+headless live-mode sensor fixture produced tracked objects, detected missing
+PX4 pose and withheld world results. The agent was exercised on an isolated
+port. A full manual flight and desktop console session with this launcher
+were not performed. The existing Gazebo server was left untouched.
