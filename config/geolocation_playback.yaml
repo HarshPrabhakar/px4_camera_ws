@@ -1,0 +1,15 @@
+/camera/image_raw:
+  history: keep_last
+  depth: 2
+  reliability: best_effort
+  durability: volatile
+/camera/depth/image_raw:
+  history: keep_last
+  depth: 2
+  reliability: best_effort
+  durability: volatile
+/localization/drone_pose:
+  history: keep_last
+  depth: 5
+  reliability: best_effort
+  durability: volatile
