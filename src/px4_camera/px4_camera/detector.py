@@ -130,6 +130,16 @@ def main():
     signal.signal(signal.SIGINT, request_stop)
     signal.signal(signal.SIGTERM, request_stop)
 
+    def publish_measurement(measured, shape):
+        if measured is not None:
+            header, boxes, confirmed = measured
+            # Tracking uses weaker candidates internally for association.
+            if raw_boxes.get_subscription_count():
+                strong = [box for box in boxes if box[1] >= args.confidence]
+                raw_boxes.publish(box_array(header, shape, strong, enabled))
+            if tracks is not None and tracks.get_subscription_count():
+                tracks.publish(box_array(header, shape, confirmed, enabled))
+
     def process(msg, pixels=None):
         nonlocal last_frame, last_report, opened, enabled
         image = bgr_image(msg, pixels)
@@ -152,14 +162,7 @@ def main():
         else:
             detections = model.detect(image, args.confidence)
             measured = msg.header, detections, []
-        if measured is not None:
-            header, boxes, confirmed = measured
-            # Tracking uses weaker candidates internally for association.
-            if raw_boxes.get_subscription_count():
-                strong = [box for box in boxes if box[1] >= args.confidence]
-                raw_boxes.publish(box_array(header, image.shape, strong, enabled))
-            if tracks is not None and tracks.get_subscription_count():
-                tracks.publish(box_array(header, image.shape, confirmed, enabled))
+        publish_measurement(measured, image.shape)
         backend = model.backend
         if switch:
             backend = f'AI ON {backend}' if enabled else 'AI OFF'
@@ -192,8 +195,16 @@ def main():
             source = camera.topic
         else:
             sub = node.create_subscription(Image, '/camera/image_raw', process, qos)
+            if args.track and switch is None:
+                # Keep controller-driven paths tied to their existing switch checks.
+                def drain():
+                    if model.worker is not None and model.busy:
+                        model.collect(model.last_stamp)
+                        publish_measurement(model.completed, model.frame.shape)
+                node.create_timer(.004, drain)
             source = sub.topic_name
         node.get_logger().info(f'{source} -> YOLOX-S -> {output.topic_name}')
+        last_ui = 0.
         while not stopping and rclpy.ok():
             if camera is None:
                 rclpy.spin_once(node, timeout_sec=.05)
@@ -206,9 +217,11 @@ def main():
                     if publish:
                         raw_pub.publish(msg)
                     process(msg, pixels)
-            if opened and (cv2.waitKey(1) & 255 in (27, ord('q')) or
-                           cv2.getWindowProperty(TITLE, cv2.WND_PROP_VISIBLE) < 1):
-                break
+            if opened and (last_frame > last_ui or time.monotonic()-last_ui > .05):
+                last_ui = time.monotonic()
+                if (cv2.waitKey(1) & 255 in (27, ord('q')) or
+                        cv2.getWindowProperty(TITLE, cv2.WND_PROP_VISIBLE) < 1):
+                    break
             if time.monotonic() - last_frame > 5:
                 node.get_logger().warning(f'Waiting for {source}')
                 last_frame = time.monotonic()
