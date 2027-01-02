@@ -1,0 +1,10 @@
+group,detections,matched,scored,invalid_fraction,switches_within_1s,all_id_changes
+overall,174,174,142,0.1839080459770115,0,3
+static,32,32,32,0.0,0,0
+people,87,87,71,0.1839080459770115,0,2
+vehicles,87,87,71,0.1839080459770115,0,1
+moving_targets,54,54,54,0.0,0,0
+moving_camera,26,26,26,0.0,0,0
+partial_occlusion,30,30,30,0.0,0,0
+invalid_depth,8,8,0,1.0,0,0
+beyond_range,24,24,0,1.0,0,0
