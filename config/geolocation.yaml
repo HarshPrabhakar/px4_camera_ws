@@ -4,6 +4,7 @@ headless: false
 agent: true                # false when pose.sh agent is already running
 device: auto               # auto, gpu, cpu
 confidence: 0.50
+person_memory: 2.5         # visual recovery in seconds, 0 for legacy ByteTrack
 switch_axis: null          # optional joystick axis for live detection
 sync_ms: 17                # maximum RGB/depth skew
 stale_seconds: 2.0         # diagnostic timeout in host time
