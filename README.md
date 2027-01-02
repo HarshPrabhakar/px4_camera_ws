@@ -276,9 +276,13 @@ available with --device auto. For ROS input use timestamped camera images.
   frames are generated. Published images retain source dimensions and stamps.
 
 Predictions stop after 0.35 simulation seconds without a measurement.
-An unmatched track disappears from view but can recover its ID within one
-simulation second. Fast turns, overlapping targets and long gaps can cause
-ID changes. Restarting tracking resets numbering. IDs are visual track
+An unmatched track disappears from view. The detector now keeps up to 32
+lost person tracks for 2.5 simulation seconds by default. A return needs
+consistent appearance and motion. Similar candidates can produce AMBIGUOUS
+instead of an ID. Use `--person-memory 0` with detect.sh for legacy matching.
+Vehicles and the standalone flight demo keep the original one-second buffer.
+See [Milestone 11](FOLLOWING.md) for configuration, tests and limitations.
+Fast turns, overlapping targets and long gaps can cause ID changes. Restarting tracking resets numbering. IDs are visual track
 labels, independent of Gazebo model names. They are drawn into the image.
 
 For low FPS check the incoming stream and whether another detector is running.
