@@ -11,7 +11,7 @@
 - [x] 6. Independent ground-truth evaluation
 - [x] 7. Filtering and velocity
 - [x] 8. [RViz2 and visualization](#milestone-8--rviz2-and-visualization)
-- [ ] 9. Performance profiling
+- [x] 9. Performance profiling and optimization
 - [ ] 10. Final integration
 
 ## Milestone 1 — run on the existing X500
@@ -912,3 +912,153 @@ labels can overlap, so zoom or use the table. If headless, omit the panel.
 
 See the [ROS 2 Jazzy Marker definition](https://github.com/ros2/common_interfaces/blob/jazzy/visualization_msgs/msg/Marker.msg)
 for namespaces, IDs, deletion and lifetime.
+
+## Milestone 9 — performance profiling and optimization
+
+**Checkpoint** — Implemented and tested. Milestone 10 is pending. No changes
+to PX4, flight control, model weights, camera resolution, ROS messages or topic names.
+The running desktop pipeline was left alone. Already running Python processes
+keep the old code until restarted.
+
+### What changed
+
+The existing detector shared one frame with a separate YOLOX worker. It waited
+for another camera callback to collect a completed result. The unswitched
+ROS detector now checks every 4 ms, with the single-threaded ROS executor
+serializing delivery. It still submits only fresh frames with at most one
+inference in flight. The switch-controlled path continues checking the
+controller on camera frames. Detections keep the original header. Stamped
+results older than 350 ms by simulation age or worker wall time are dropped.
+No predicted preview frames are published as new observations.
+
+Registration caches constant CameraInfo content, ray offsets and NumPy
+scratch arrays. Its single callback writes into a fresh ROS depth message
+through a float32 view, avoiding a 4,915,200-byte copy per registered image.
+Nearest-surface handling and NaN holes are preserved. Registration instances
+own mutable scratch space and should not be shared by concurrent callbacks.
+Headless localization subscribes to full RGB only when an overlay is requested.
+It checks subscriber demand every 250 ms. Allow a few frames for discovery.
+
+```text
+Gazebo RGB -> ROS RGB -> YOLOX worker -> ByteTrack -> stamped boxes
+RGB + depth -> registration -> exact stamp join with boxes -> camera XYZ
+camera XYZ + existing PX4 pose -> TF lookup -> world -> geographic / filter
+```
+
+The [Milestone 8 terminal table](#milestone-8--rviz2-and-visualization)
+remains the launch guide, including topic types and separate commands.
+For the normal desktop pipeline, restart only terminals 7, 8 and 9 when
+convenient. Use the same detector switch options you normally use. There is
+no need to restart PX4. The optional profiler requires system Python 3.12,
+psutil, NumPy, the existing ROS/Gazebo packages and nvidia-smi for GPU samples.
+No new packages were installed.
+
+### Reproduce
+
+Build and run tests from the workspace. The last command uses a private
+sensor-only scene with a moving pedestrian and stationary SUV.
+
+```bash
+cd ~/px4_camera_ws
+./scripts/build.sh
+./scripts/test.sh
+source scripts/env.sh
+/usr/bin/python3 scripts/check_localization.py
+```
+
+To profile, keep the Baylands sensors and /localization/drone_pose active.
+Use a separate terminal and an unused domain. The command launches a temporary
+copy of the perception pipeline including a GPU worker on that domain. It
+subscribes to existing Gazebo sensors and relays only DronePose into the
+private domain. It adds compute load. For less GPU competition, close the
+ordinary detector during a dedicated test. Keep it running to reproduce the
+shared-load comparison here. Avoid other workload changes during a trial.
+
+```bash
+cd ~/px4_camera_ws
+source scripts/camera_env.sh
+/usr/bin/python3 scripts/profile_pipeline.py --domain 78 --seconds 20
+```
+
+Expect a profile directory, then rates and latency statistics after 10 s
+warm-up and the sample window. Use --headless on a machine without a display.
+This omits the display measurement. Check build/profiles/<run>/*.log for
+missing stages. Empty geographic arrays still count as pipeline updates.
+If no valid fixes are reported, check camera visibility, tracking and exact
+timestamps. Use this separate offline check for nonempty coordinate arrays.
+
+```bash
+cd ~/px4_camera_ws
+source scripts/env.sh
+/usr/bin/python3 scripts/profile_pipeline.py --replay
+```
+
+### Results and limits
+
+[Before CSV](reports/milestone9/before.csv) and [after CSV](reports/milestone9/after.csv)
+record one 20-second window each, with the user's original pipeline and RViz
+active. Private OpenCV windows used Xvfb. The X500 faced away from the seven
+objects. Live measurements are for empty detection arrays and include contention
+from the other detector. They do not establish sustained single-worker throughput,
+moving-object accuracy or live per-object latency.
+
+| Stage or system metric | Before | After |
+|---|---:|---:|
+| Gazebo RGB stamp cadence, simulated Hz | 30.00 | 30.00 |
+| Gazebo RGB callback Hz | 27.30 | 27.85 |
+| ROS RGB detector delivery Hz | 27.20 | 27.90 |
+| Detector imshow calls/s | 27.20 | 27.90 |
+| Actual YOLOX calls/s | 8.00 | 8.10 |
+| ByteTrack updates/s | 8.00 | 8.10 |
+| Gazebo and ROS depth Hz | 27.25 | 27.90 |
+| Registered depth Hz | 24.15 | 24.05 |
+| Camera localization Hz | 7.30 | 7.15 |
+| World, geographic and filtered Hz | 6.35 | 6.10 |
+| Mean inference ms | 104.74 | 103.03 |
+| Mean projection ms | 16.82 | 16.25 |
+| Mean TF lookup / world projection ms | 0.266 / 0.145 | 0.243 / 0.131 |
+| Mean geographic conversion ms | 0.046 | 0.039 |
+| Mean RGB to geographic ms | 160.22 | 135.09 |
+| 95th percentile RGB to geographic ms | 215.87 | 185.28 |
+| Mean RGB to filtered ms | 160.22 | 135.05 |
+| Host CPU / GPU utilization % | 63.4 / 69.3 | 61.8 / 69.6 |
+| Host used RAM GiB / GPU memory MiB | 11.80 / 2967 | 11.89 / 2936 |
+
+Rate = completed events divided by wall seconds. Source cadence uses the
+first and last Gazebo RGB simulation stamps over the entire trace. Callback
+rates reflect observed delivery. Display counts calls to imshow, not monitor
+refresh. Latency subtracts monotonic host timestamps at the Gazebo RGB
+callback and ROS publication for exactly matching simulation stamps (127
+before and 122 after). It excludes rendering before receipt and downstream
+display. Independent window boundaries can differ by one frame. P95 means
+95 percent of observed durations were at or below this value.
+
+Mean latency fell about 15.7% in these samples. Geographic throughput fell
+slightly. A 30 Hz budget is 33.3 ms per result. Inference alone averaged
+103 ms under this load. This milestone did not achieve 30 Hz inference.
+The profiler samples whole-host CPU, RAM and GPU 0 approximately once a
+second. Unavailable GPU telemetry is omitted.
+
+Three packages built and 139 automated tests passed with three deprecation
+warnings. The isolated Gazebo check verified exact headers, stable IDs 1 and 2,
+motion, depth, the 1280×960 overlay and clean shutdown. Offline replay
+reconstructed recorded world measurements from the Milestone 6 CSV and
+converted 854 valid fixes in 122 frames. Mean conversion was 0.090 ms per
+seven-object frame and mean filtering was 0.529 ms. This replay is separate
+from live perception. No new accuracy claim is made.
+
+### File responsibilities
+
+- scripts/profile_pipeline.py launches isolated probes, records events, summarizes
+  rates and resource use, and runs the offline coordinate replay.
+- src/px4_camera/px4_camera/detector.py handles early result publication and
+  OpenCV event polling. tracking.py manages the worker, duplicate stamps and age.
+- src/px4_camera/test/test_perception.py checks early collection, duplicate
+  prevention and stale results.
+- src/px4_geolocation/px4_geolocation/depth_registration.py performs vectorized
+  projection and robust depth sampling. registration_node.py owns calibration
+  messages and output storage. localization_node.py manages RGB preview demand.
+- src/px4_geolocation/test/test_registration.py checks output buffer reuse,
+  holes and invalid layouts.
+- reports/milestone9/before.csv and after.csv hold the measured summaries.
+  GEOLOCATION.md stores the checklist, results and restart procedure.
