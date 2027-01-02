@@ -88,12 +88,28 @@ def capture(tmp):
 def check(tmp):
     import rclpy
     from diagnostic_msgs.msg import DiagnosticArray
-    from px4_camera_interfaces.msg import GeographicObjectArray
+    from px4_camera_interfaces.msg import GeographicObjectArray, PersonObservationArray
     from rclpy.qos import qos_profile_sensor_data as qos
     from visualization_msgs.msg import MarkerArray
     rclpy.init()
     node = rclpy.create_node('check_geolocation')
     state = {}
+
+    def people(msg):
+        if msg.status == 'STALE' and not msg.people and not msg.single_candidate_id:
+            state['cleared'] = True
+        if msg.status != 'SINGLE':
+            return
+        assert msg.header.frame_id == 'baylands_enu' and msg.pose.header.stamp == msg.header.stamp
+        assert len(msg.people) == 1 and 0 <= msg.join_age_ms < 350
+        row = msg.people[0]
+        assert row.measurement.camera.box.label == 'person'
+        assert row.measurement.camera.box.track_id == row.estimate.track_id == msg.single_candidate_id > 0
+        assert row.estimate.state == row.estimate.MEASURED and row.measurement.valid
+        state['person'] = msg.single_candidate_id
+        state.pop('cleared', None)
+
+    node.create_subscription(PersonObservationArray, '/perception/people', people, qos)
 
     def fixes(msg):
         if any(o.valid for o in msg.objects):
@@ -121,6 +137,17 @@ def check(tmp):
 
     try:
         wait_for(lambda: 'status' in state, 20)
+        # The sensor fixture has already stopped. Replay only camera inputs
+        # and known vehicle pose. No evaluator or simulator pose bridge.
+        from px4_geolocation.perception import INPUTS
+        assert not node.count_publishers('/localization/ground_truth')
+        assert not node.count_publishers('/localization/drone_pose/truth')
+        observed = node.get_subscriber_names_and_types_by_node('x500_person_observations', '/')
+        assert {name for name, _ in observed if name != '/parameter_events'} == {
+            name for name, _, _ in INPUTS.values()}
+        outputs = node.get_publisher_names_and_types_by_node('x500_person_observations', '/')
+        assert {name for name, _ in outputs} <= {'/rosout', '/parameter_events', '/perception/people'}
+        print('PASS: six observation inputs, no truth or control endpoints', flush=True)
         for _ in range(2):
             state.clear()
             command = ['bash', '-c', 'source scripts/camera_env.sh && exec ros2 bag play "$@"',
@@ -130,11 +157,12 @@ def check(tmp):
             player = subprocess.Popen(command, cwd=ROOT, start_new_session=True)
             try:
                 wait_for(lambda: state.get('fix') and state.get('marker') and
-                         state.get('status') == 'Streaming', 15)
+                         state.get('person') and state.get('status') == 'Streaming', 15)
+                print('PASS: single measured person', state['person'], flush=True)
                 print('PASS: replay produced valid geographic coordinates and 3D markers', flush=True)
             finally:
                 stop(player)
-            wait_for(lambda: all(k in state.get('status', '') for k in ('rgb', 'depth', 'pose')), 8)
+            wait_for(lambda: state.get('cleared') and all(k in state.get('status', '') for k in ('rgb', 'depth', 'pose')), 8)
             print('PASS: input loss reported', flush=True)
     finally:
         stop(stack)
