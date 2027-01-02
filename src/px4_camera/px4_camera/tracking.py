@@ -23,9 +23,14 @@ def infer(pipe, buffer, shape, path, device, threshold):
 
 
 class Tracking:
-    def __init__(self, path, device, threshold):
+    def __init__(self, path, device, threshold, person_memory=0.):
         self.options = path, device, threshold
-        self.tracker = ByteTracker(threshold)
+        self.person_memory = person_memory
+        if person_memory:
+            from .recovery import RecoveryTracker
+            self.tracker = RecoveryTracker(threshold, person_memory)
+        else:
+            self.tracker = ByteTracker(threshold)
         self.worker = None
         self.backend = 'Start'
         self.busy = True
@@ -50,6 +55,10 @@ class Tracking:
         """Keep the worker warm but discard tracks and any in-flight prediction."""
         self.discard_pending = self.worker is not None and self.busy
         self.tracker.tracks.clear()
+        if self.person_memory:
+            self.tracker.recovered.clear()
+            self.tracker.ambiguous.clear()
+            self.tracker.last = None
         self.pending_header = self.completed = None
         self.results.clear()
         self.sent_at = 0.0
@@ -101,7 +110,12 @@ class Tracking:
                 if self.pending_header is not None and (
                         stamp-result[0] > .35 or time.monotonic()-self.sent_at > .35):
                     return
-                self.tracker.update(result[2], result[0])
+                if self.person_memory:
+                    # The worker finished reading this unannotated exposure.
+                    # Do this before process() overwrites the shared frame.
+                    self.tracker.update(result[2], result[0], self.frame)
+                else:
+                    self.tracker.update(result[2], result[0])
                 # Only emit measurements at the actual inference time. Keep the
                 # nanosecond header rather than converting a float back to ROS time.
                 if self.pending_header is not None:
