@@ -6,6 +6,37 @@ are provided by system Python 3.12, ROS Jazzy, gz.transport13, gz.msgs10,
 OpenCV and NumPy. Scripts disable user Python packages locally to avoid
 the installed NumPy mismatch. Run scripts from ~/px4_camera_ws in Bash.
 
+## Desktop console
+
+Run `./scripts/console.sh` or choose **Open PX4 Camera Console** in VS Code
+under **Terminal → Run Task**. Build once with `./scripts/build.sh` on a fresh
+checkout. The console uses system Python, GTK 3, VTE, Wnck and Gazebo Harmonic.
+The Ubuntu desktop packages are `python3-gi gir1.2-gtk-3.0 gir1.2-vte-2.91
+gir1.2-wnck-3.0`. Use an X11 desktop for window embedding.
+
+- **Flight deck** opens `~/Downloads/QGroundControl-x86_64.AppImage`. Set
+  `QGC_APPIMAGE` for a different executable or pass `--no-qgc` to skip startup.
+  Choose **Attach QGC** for an existing window. **Detach** restores an external
+  window. QGC runs independently and can stay open when the console closes.
+- **Start vision stack** starts Baylands, the RGB viewer and YOLOX + ByteTrack
+  in separate panes. The viewer waits up to three minutes for its camera.
+  The detector subscribes to ROS and waits for frames. If simulation or the
+  viewer is already running elsewhere, start only the missing tasks individually.
+  **Stop** sends Ctrl+C to that managed terminal. Tasks started manually are
+  independent of these buttons. The side panel runs local simulation and vision
+  processes. It does not arm a vehicle or send commands to an onboard computer.
+- **Live telemetry** reads Gazebo NavSat and motor velocity commands for
+  `x500_mono_cam_0`. Override the model with `X500_MODEL`. Altitude is GPS
+  altitude, speed is horizontal, and motor values are requested rad/s, not
+  measured RPM. A dash means no fresh sample within three seconds.
+- **Apply via terminal** opens the terminal workspace. **Open 2 × 2 terminals**
+  fills an empty workspace with four shells or adds panes up to four. Split a
+  pane left/right or top/bottom using its title bar and drag dividers to resize.
+  Shells inherit `scripts/env.sh` and start at the repo root. Use **Files to run**
+  in a free shell, edit the command and press **Run** or Enter to run from
+  the root. You can also type directly into the shell and use Ctrl+Shift+C/V
+  to copy and paste. Exited tasks leave their output and a shell in the pane.
+
 ## Start
 
 1. In terminal 1 run ./scripts/sim.sh for Baylands or ./scripts/sim.sh default.

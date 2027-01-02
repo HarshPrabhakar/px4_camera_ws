@@ -2,6 +2,12 @@
   "version": "2.0.0",
   "tasks": [
     {
+      "label": "Open PX4 Camera Console",
+      "type": "process",
+      "command": "./scripts/console.sh",
+      "problemMatcher": []
+    },
+    {
       "label": "Build Python workspace",
       "type": "process",
       "command": "./scripts/build.sh",

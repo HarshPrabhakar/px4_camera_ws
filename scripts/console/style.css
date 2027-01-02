@@ -1,0 +1,19 @@
+window, box, grid, paned, stack { background: #10151b; color: #e5edf4; }
+label { color: #e5edf4; font-size: 14px; }
+#brand { color: #63e2c4; font-weight: 800; font-size: 17px; }
+#heading { font-size: 17px; font-weight: 700; }
+#muted { color: #a1b2c3; font-size: 13px; }
+#reading { font: bold 18px monospace; color: #9debd9; }
+#stage { background: #06090c; border: 1px solid #334252; }
+#panel { padding: 15px; border: 1px solid #303d4b; border-radius: 8px; }
+button, entry { background: #1a2531; color: #edf6ff; border: 1px solid #344659;
+  border-radius: 5px; box-shadow: none; text-shadow: none; padding: 5px 10px; }
+button:hover { background: #2c4154; }
+button:checked { background: #1b514c; border-color: #50cbb1; }
+#primary { background: #62e1c2; padding: 10px; }
+#primary:hover { background: #97f5dc; }
+#primary label { color: #092a27; font-weight: bold; }
+button:disabled label { color: #738392; }
+separator { background: #303d4b; }
+menu, menuitem { background: #1a2531; }
+menuitem:hover { background: #24625a; }
