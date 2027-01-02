@@ -9,7 +9,7 @@
 - [x] 4. World coordinates
 - [x] 5. WGS84 coordinates
 - [x] 6. Independent ground-truth evaluation
-- [ ] 7. Filtering and velocity
+- [x] 7. Filtering and velocity
 - [ ] 8. RViz2 and visualization
 - [ ] 9. Performance profiling
 - [ ] 10. Final integration
@@ -622,3 +622,159 @@ validate_objects. The report explains each archived output.
 
 References include [Gazebo Transport Python](https://gazebosim.org/api/transport/13/python.html)
 and [Gazebo spherical coordinates](https://gazebosim.org/api/sim/8/spherical_coordinates.html).
+
+## Milestone 7 — per-object position, velocity and heading
+
+The new filter consumes only `/localization/objects/world`
+(px4_camera_interfaces/msg/WorldObjectArray). It publishes
+`/localization/objects/filtered` (px4_camera_interfaces/msg/FilteredObjectArray)
+with the same RGB exposure stamp and baylands_enu frame. The raw topic,
+geographic conversion, evaluation and control paths are unchanged. No Gazebo
+entity poses, additional inference, camera images or flight commands are used.
+
+Run from ~/px4_camera_ws. Run scripts/build.sh once after adding the two ROS
+message definitions. Start each row in a separate terminal, skipping any
+components already active.
+
+| Terminal | Command |
+|---|---|
+| 1 | `./scripts/sim.sh` |
+| 2 | `./scripts/pose.sh agent` |
+| 3 | `./scripts/view.sh --headless` |
+| 4 | `./scripts/depth.sh` |
+| 5 | `./scripts/register_depth.sh --headless` |
+| 6 | `source scripts/env.sh && /usr/bin/python3 scripts/field.py spawn` |
+| 7 | `./scripts/detect.sh --track --headless` |
+| 8 | `./scripts/localization.sh --headless` |
+| 9 | `./scripts/pose.sh` |
+| 10 | `./scripts/world.sh` |
+| 11 | `./scripts/filter.sh` |
+| 12 | `source scripts/env.sh && ros2 topic echo /localization/objects/filtered --once --qos-reliability best_effort` |
+| 13 | `source scripts/env.sh && /usr/bin/python3 scripts/check_filter.py` |
+
+For joystick control append `--switch-axis 7` to terminal 7 and enable AI
+after startup. For the existing camera window omit --headless in terminal 8.
+Geographic output may run independently. The live check expects a stationary
+scene and collects 15 seconds. The filter logs a sample once a second and
+publishes on every fresh input. No RViz configuration is required.
+
+### State and configuration
+
+Each positive ByteTrack ID gets a six-state constant-velocity Kalman filter.
+The implementation factors it into independent east, north and up axes.
+For each axis the transition and continuous white acceleration covariance are
+
+```text
+F = [[1, dt], [0, 1]]
+Q = process_noise * [[dt³/3, dt²/2], [dt²/2, dt]]
+H = [1, 0]        R = measurement_std²
+```
+
+dt comes from consecutive exposure timestamps. The filter predicts the next
+position using velocity, then weights each new measurement by its uncertainty.
+Covariance uses the Joseph update. The three axes share the same noise model.
+A row-major 3 by 3 position covariance in square metres is published. It is
+conditional on this model and excludes common errors such as biased yaw.
+The printed sigma is the modelled position standard deviation per axis.
+
+| Option | Default | Meaning |
+|---|---:|---|
+| --measurement-std | 0.045 | Short-term position noise in metres |
+| --process-noise | 1.0 | White acceleration spectral density in m²/s³ |
+| --gate | 16.27 | Maximum squared Mahalanobis distance in three dimensions |
+| --max-age | 0.6 | Prediction horizon in simulation seconds |
+
+These are tuning choices for simulation. Higher process noise follows changes
+more quickly. A second startup check rejects jumps beyond 30 m/s times elapsed
+time plus six measurement standard deviations. Sudden real accelerations can
+also trigger rejection. Change one setting at a time and repeat the checks.
+
+- MEASURED (1) means a fresh accepted sample updated the estimate.
+- PREDICTED (2) means missing, invalid or rejected data. Check outlier_rejected
+  and measurement_age_ms. Predictions do not count as new measurements.
+- LOST (3) invalidates the position, covariance, speed and heading with NaN.
+  Expiration emits one lost event when the ID is absent. A fresh observation
+  after expiry starts a new filter. Duplicate IDs retire the ambiguous state.
+- ID zero is ignored. Changed labels restart the track. AI off emits an empty
+  disabled array and clears all histories. A clock rewind resets the bank.
+- If all world frames stop for two wall seconds, the watchdog emits one lost
+  array with stream_stale set and the last input timestamp. It does not
+  advance simulation time. Pausing Gazebo can trigger this guard.
+
+Velocity in m/s becomes available after at least four accepted samples spanning
+at least 250 ms. Check velocity_valid. Speed is the length of the 3D velocity.
+Horizontal course is atan2(east velocity, north velocity), clockwise from north
+in degrees. It is valid only when horizontal speed exceeds both 0.15 m/s and
+two modelled velocity standard deviations. Check heading_valid. Direction of
+travel is distinct from vehicle body orientation. A visible point can change
+as a target turns or becomes occluded.
+
+### Verification and results
+
+```bash
+cd ~/px4_camera_ws
+./scripts/build.sh
+./scripts/test.sh
+source scripts/env.sh
+/usr/bin/python3 scripts/compare_filter.py
+```
+
+The offline check writes build/filter_check/comparison.csv. The archived
+[comparison](reports/milestone7/comparison.csv) was generated with defaults.
+Milestone 6 stores truth and signed residuals, so the replay reconstructs the
+original measured point as their sum. Only that point, the ID, label, validity
+and timestamp enter the filter. The scorer compares positions with the same
+visible surface reference at the same instant. Invalid-only scenarios have
+no paired coordinates to score. No valid points were gated out in this replay.
+
+| Trial | Observations | Raw 3D RMSE | Filtered 3D RMSE |
+|---|---:|---:|---:|
+| Stationary PX4 Baylands replay | 854 | 19.29 cm | 19.30 cm |
+| Moving targets replay | 54 | 3.51 cm | 3.95 cm |
+| Moving camera replay | 26 | 2.63 cm | 2.63 cm |
+
+The RMS length of consecutive position changes for the same stationary ID
+fell from 8.20 to 6.49 mm on replay. In a separate disarmed PX4 Baylands run
+the corresponding figure fell from 7.63 to 5.91 mm (22.6%) over 135 matched
+frames with seven IDs. Median apparent speed was 0.027 m/s at rest. Step size
+is a jitter measure only for stationary objects. It includes real movement in
+other scenarios. Filtering does not remove the directional bias from Milestone 6.
+
+For the moving-target replay, each ID's reference trajectory was fitted with
+a straight line against time. Projecting raw minus filtered position along
+this velocity and dividing by speed gives a time-equivalent shift. Median
+signed shift was 0 ms and the 95th percentile absolute shift was 76 ms.
+This is a proxy, not pipeline latency. Gaps up to 2.034 seconds cause restarts.
+Only 24 of 54 moving samples passed velocity warmup. Speed MAE against fitted
+speed was 0.071 m/s. The same recordings informed tuning and scoring.
+
+A controlled 20 Hz step from rest to 1 m/s reached 90% speed after 250 ms
+with 3.26 cm peak trailing distance. The regression test allows 10 cm peak
+lag and 15% speed error after 300 ms for this example. These are engineering
+checks, not flight constraints. The seven-object Python update took a median
+0.246 ms in one replay, excluding transport and perception.
+
+A second live simulation moved field_car_2 west in small increments at a
+commanded 1.30 m/s for six simulation seconds while the drone stayed disarmed.
+Track 5 retained its ID. Between 1.0 and 5.9 seconds, 40 of 41 outputs had
+valid measured velocity. Median speed was 1.319 m/s, speed MAE against the
+command was 0.076 m/s and median course was 270.32°. Individual courses
+varied as the visible surface moved. A separate private ROS test verified
+outlier rejection, missing frames, loss, reacquisition and the stream timeout.
+
+### Files and troubleshooting
+
+FilteredObject.msg defines one estimate. FilteredObjectArray.msg groups estimates
+by exposure. CMakeLists.txt generates their ROS bindings. position_filter.py
+owns the Kalman state and life cycle. filter_node.py handles ROS messages,
+settings, logging and timeout. scripts/filter.sh launches that node.
+scripts/check_filter.py checks live stamps, IDs, speed and covariance.
+scripts/compare_filter.py replays recorded observations. test_position_filter.py
+tests the mathematics and failure cases. The comparison CSV records replay
+statistics. No additional dependencies were installed.
+
+For unknown types rebuild and source scripts/env.sh. For no output check
+`ros2 topic hz /localization/objects/world`. Confirm AI is enabled, world
+timestamps advance and local position is valid. Missing heading at rest and
+missing speed during warmup are expected. Frequent losses require checking
+upstream gaps before extending prediction time. Stop the node with Ctrl+C.
