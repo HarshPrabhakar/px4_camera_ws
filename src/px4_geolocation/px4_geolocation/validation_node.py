@@ -1,4 +1,4 @@
-"""Read-only Gazebo validation. No publishers and no feedback to perception."""
+"""Gazebo validation with optional display-only output. No feedback to perception."""
 import argparse
 from collections import Counter, OrderedDict, deque
 import csv
@@ -30,6 +30,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mesh-lib', required=True)
     parser.add_argument('--seconds', type=float, default=30.)
+    parser.add_argument('--markers-only', action='store_true',
+                        help='Publish display-only reference markers until stopped, without CSV capture')
     parser.add_argument('--fixture', action='store_true', help='Private check_accuracy scene only')
     parser.add_argument('--output', type=Path, default=Path('build/validation')/
                         datetime.now().strftime('%Y%m%d_%H%M%S_%f'))
@@ -74,6 +76,8 @@ def main():
             if not final and time.monotonic()-received < .12:
                 break
             del data['world'][t]
+            if display and not world.enabled:
+                display.publish(layer.update(world.header, []))
             if not world.enabled:
                 reference.previous.clear()
                 counts['disabled'] += 1
@@ -90,25 +94,35 @@ def main():
             image, raw_skew = closest(data['depth'], t, 17_000_000)
             if not world.objects:
                 counts['empty_frames'] += 1
-            for row in reference.evaluate(world, data['geo'].get(t), data['pose'].get(t),
-                                          models, image, t, stage, skew, raw_skew):
+            rows = list(reference.evaluate(world, data['geo'].get(t), data['pose'].get(t),
+                                           models, image, t, stage, skew, raw_skew))
+            if display:
+                display.publish(layer.update(world.header, references(world.header, rows)))
+                continue
+            for row in rows:
                 counts['detections'] += 1
                 counts['invalid'] += int(not row['valid'])
                 counts['matched'] += int(bool(row.get('entity')))
                 counts['scored'] += int('error3d_m' in row)
                 writer.writerow(row)
 
-    args.output.mkdir(parents=True, exist_ok=True)
+    display = None
     rclpy.init()
-    node = rclpy.create_node('x500_accuracy_validation')
+    node = rclpy.create_node('x500_reference_display' if args.markers_only else 'x500_accuracy_validation')
     gz = Node()
     if not gz.subscribe(Pose_V, TOPIC, receive):
         raise RuntimeError(TOPIC)
-    node.create_subscription(Image, '/camera/depth/image_raw', depth, QOS)
-    node.create_subscription(DronePose, '/localization/drone_pose',
-                             lambda m: record('pose', stamp(m), m), QOS)
-    node.create_subscription(GeographicObjectArray, '/localization/objects/geographic',
-                             lambda m: record('geo', stamp(m), m), QOS)
+    if args.markers_only:
+        from visualization_msgs.msg import MarkerArray
+        from .markers import Layer, references
+        display = node.create_publisher(MarkerArray, '/localization/ground_truth', 5)
+        layer = Layer()
+    else:
+        node.create_subscription(Image, '/camera/depth/image_raw', depth, QOS)
+        node.create_subscription(DronePose, '/localization/drone_pose',
+                                 lambda m: record('pose', stamp(m), m), QOS)
+        node.create_subscription(GeographicObjectArray, '/localization/objects/geographic',
+                                 lambda m: record('geo', stamp(m), m), QOS)
 
     last_stamp = -1
 
@@ -131,6 +145,18 @@ def main():
         def stage(m):
             record('stage', m.stamp.sec*10**9+m.stamp.nanosec, m.frame_id)
         node.create_subscription(Header, '/validation/stage', stage, QOS)
+    if display:
+        node.create_timer(.04, lambda: consume(None))
+        try:
+            rclpy.spin(node)
+        except (KeyboardInterrupt, rclpy.executors.ExternalShutdownException):
+            pass
+        finally:
+            gz.unsubscribe(TOPIC)
+            node.destroy_node()
+            rclpy.try_shutdown()
+        return
+    args.output.mkdir(parents=True, exist_ok=True)
     print('Validation output', args.output, flush=True)
     end = time.monotonic()+args.seconds
     try:
