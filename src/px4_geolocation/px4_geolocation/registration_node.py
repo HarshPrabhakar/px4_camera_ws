@@ -134,6 +134,8 @@ def main():
     qos = QoSProfile(depth=2, reliability=ReliabilityPolicy.BEST_EFFORT)
     infos = {k: node.create_publisher(CameraInfo, f'/camera/{k}/camera_info', qos) for k in TOPICS}
     output = node.create_publisher(Image, OUTPUT, qos)
+    # Calibration never changes in this rig. Only the exposure header varies.
+    templates = {}
     opened = False
     last = time.monotonic()
     count = 0
@@ -145,15 +147,22 @@ def main():
         except ValueError as exc:
             node.get_logger().warning(str(exc), throttle_duration_sec=3.)
             return
-        infos[name].publish(camera_info(cameras[name], msg.header))
+        if name not in templates:
+            templates[name] = camera_info(cameras[name], msg.header)
+        templates[name].header = msg.header
+        infos[name].publish(templates[name])
         pair = pairs.add(name, msg)
         if pair is None:
             return
         color, raw = pair
-        z = project(pixels(raw, 'depth', depth))
         result = Image(header=color.header, height=rgb.height, width=rgb.width,
                        encoding='32FC1', step=4*rgb.width, is_bigendian=0)
-        result.data.frombytes(memoryview(z).cast('B'))
+        # Write the projection directly into the outgoing ROS byte array.
+        storage = result.data
+        storage.append(0)
+        storage *= result.step*result.height
+        z = np.ndarray((rgb.height, rgb.width), dtype='<f4', buffer=result.data)
+        project(pixels(raw, 'depth', depth), out=z)
         output.publish(result)
         count += 1
         last = time.monotonic()
