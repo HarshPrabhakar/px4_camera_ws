@@ -116,3 +116,16 @@ def test_padded_big_endian_and_info():
     msg.step = 30
     with pytest.raises(ValueError):
         pixels(msg, 'depth', SMALL)
+
+
+def test_projection_in_place_preserves_ros_bytes_and_clears_holes():
+    project = Registration(SMALL, SMALL)
+    z = np.ones((6, 8), dtype='f')
+    msg = Image()
+    msg.data.frombytes(z.tobytes())
+    buf = np.ndarray(z.shape, dtype='<f4', buffer=msg.data)
+    z[0] = np.nan
+    assert project(z, out=buf) is buf
+    np.testing.assert_array_equal(np.frombuffer(msg.data, '<f4').reshape(z.shape), project(z))
+    with pytest.raises(ValueError):
+        project(z, out=buf[:, ::-1])
