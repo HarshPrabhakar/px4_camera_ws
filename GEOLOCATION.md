@@ -8,7 +8,7 @@
 - [x] 3. Time-aligned drone pose
 - [x] 4. World coordinates
 - [x] 5. WGS84 coordinates
-- [ ] 6. Independent ground-truth evaluation
+- [x] 6. Independent ground-truth evaluation
 - [ ] 7. Filtering and velocity
 - [ ] 8. RViz2 and visualization
 - [ ] 9. Performance profiling
@@ -554,3 +554,71 @@ at least ten paired frames and a valid target. Use Ctrl+C to stop the node.
 
 See [PROJ topocentric conversion](https://proj.org/en/stable/operations/conversions/topocentric.html)
 and [PyProj Transformer](https://pyproj4.github.io/pyproj/stable/api/transformer.html).
+
+## Milestone 6 — independent accuracy validation
+
+See the [accuracy report and exported runs](reports/milestone6/README.md).
+The validator has no application publishers. Perception, tracking, pose and
+geolocation do not subscribe to the validation output or Gazebo target poses.
+
+Run the Milestone 4 terminals 1–10 with scripts/field.py targets. Start
+`./scripts/geographic.sh` in another terminal. Run the following in a new one.
+
+```bash
+cd ~/px4_camera_ws
+./scripts/validate.sh --seconds 30
+```
+
+The launcher builds the evaluation-only C++ mesh reader under build/accuracy_check
+using g++, pkg-config and gz-common5-graphics. It runs the Python node with
+system Python and the workspace environment. Use the existing ROS domain
+and Gazebo partition. Output defaults to a unique directory in build/validation.
+Use `--output build/validation/trial1` to choose a fresh directory. The
+measurement CSV uses exclusive creation to protect earlier runs. Allow the
+timer to finish or press Ctrl+C once. The output path and counts are printed.
+Missing signals leave blank cells. Zero valid matches cannot give accuracy.
+
+For a new checkout, initialize the workspace once before starting services.
+
+```bash
+cd ~/px4_camera_ws
+./scripts/setup_geographic.sh
+./scripts/build.sh
+./scripts/test.sh
+```
+
+The standalone controlled test uses cached Fuel meshes and the existing detector
+on a private Gazebo partition and local ROS domain. It launches all its own
+components, with no active PX4 required.
+
+```bash
+cd ~/px4_camera_ws
+source scripts/env.sh
+/usr/bin/python3 scripts/check_accuracy.py
+```
+
+This scene moves a sensor-only rig and two visual models, adds a screen,
+injects NaN depth on a remapped private topic and tests objects past 20 m.
+The rig has known poses. It does not quantify airborne PX4 estimator accuracy.
+During live manual simulation flight the normal validator can measure the
+moving X500 using the same field targets. It never commands a vehicle.
+
+If no rows appear, check `gz topic -l` for /world/baylands/pose/info, enable AI,
+confirm `ros2 topic hz /localization/objects/world` and verify
+`/usr/bin/python3 scripts/field.py status` after sourcing scripts/env.sh.
+A missing raw depth or geographic sample does not remove valid XYZ rows.
+Use the matching X500 and field assets. Arbitrary scene objects and the
+articulated road demo are outside the supported association set.
+Check `pkg-config --modversion gz-common5-graphics` for build failures.
+
+The plugin source loads Gazebo visual triangles and performs ray intersection.
+scripts/validate.sh builds it and launches validation_node.py, which owns
+subscriptions, bounded queues and CSV capture. validation.py implements
+association and reference errors. accuracy_report.py writes grouped statistics,
+coverage and plots. scripts/check_accuracy.py controls the isolated test.
+test_validation.py covers known geometry, statistics and rejection cases.
+The package manifest declares Matplotlib and std_msgs. setup.py registers
+validate_objects. The report explains each archived output.
+
+References include [Gazebo Transport Python](https://gazebosim.org/api/transport/13/python.html)
+and [Gazebo spherical coordinates](https://gazebosim.org/api/sim/8/spherical_coordinates.html).
