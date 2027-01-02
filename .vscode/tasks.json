@@ -2,6 +2,46 @@
   "version": "2.0.0",
   "tasks": [
     {
+      "label": "Geolocation | Live X500",
+      "type": "process",
+      "command": "./scripts/geolocation.sh",
+      "args": [],
+      "problemMatcher": []
+    },
+    {
+      "label": "Geolocation | Use running console vision",
+      "type": "process",
+      "command": "./scripts/geolocation.sh",
+      "args": [
+        "mode:=console"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "Geolocation | Headless replay",
+      "type": "process",
+      "command": "./scripts/geolocation.sh",
+      "args": [
+        "mode:=replay",
+        "headless:=true"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "Geolocation | Integration test",
+      "type": "shell",
+      "command": "source scripts/env.sh && /usr/bin/python3 scripts/check_geolocation.py",
+      "options": {
+        "shell": {
+          "executable": "/bin/bash",
+          "args": [
+            "-c"
+          ]
+        }
+      },
+      "problemMatcher": []
+    },
+    {
       "label": "Open PX4 Camera Console",
       "type": "process",
       "command": "./scripts/console.sh",
