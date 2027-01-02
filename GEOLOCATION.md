@@ -10,7 +10,7 @@
 - [x] 5. WGS84 coordinates
 - [x] 6. Independent ground-truth evaluation
 - [x] 7. Filtering and velocity
-- [ ] 8. RViz2 and visualization
+- [x] 8. [RViz2 and visualization](#milestone-8--rviz2-and-visualization)
 - [ ] 9. Performance profiling
 - [ ] 10. Final integration
 
@@ -558,7 +558,7 @@ and [PyProj Transformer](https://pyproj4.github.io/pyproj/stable/api/transformer
 ## Milestone 6 — independent accuracy validation
 
 See the [accuracy report and exported runs](reports/milestone6/README.md).
-The validator has no application publishers. Perception, tracking, pose and
+The default CSV validator has no application publishers. Perception, tracking, pose and
 geolocation do not subscribe to the validation output or Gazebo target poses.
 
 Run the Milestone 4 terminals 1–10 with scripts/field.py targets. Start
@@ -778,3 +778,137 @@ For unknown types rebuild and source scripts/env.sh. For no output check
 timestamps advance and local position is valid. Missing heading at rest and
 missing speed during warmup are expected. Frequent losses require checking
 upstream gaps before extending prediction time. Stop the node with Ctrl+C.
+
+## Milestone 8 — RViz2 and visualization
+
+Milestone 7 supplied filtered coordinates and velocities. The new read-only
+display puts them on a one-metre grid so you can check direction, scale,
+motion and disagreement with Gazebo while the OpenCV windows stay available.
+It never arms, commands or spawns a drone.
+
+![Baylands with RViz, geographic panel, YOLOX and RGB](reports/milestone8/visualization.png)
+
+### Start from a fresh workspace session
+
+Run the build and tests once. The existing environment already provided RViz2,
+visualization_msgs, diagnostic_msgs and PyQt5. The optional reference layer
+uses the Milestone 6 Gazebo mesh helper, compiler and cached field assets.
+
+```bash
+cd ~/px4_camera_ws
+./scripts/build.sh
+./scripts/test.sh
+```
+
+Open **separate terminals** in ~/px4_camera_ws, one per numbered line.
+Skip components already running. Wait for the X500 to appear before running
+the camera and field commands. QGroundControl is optional for this check.
+
+| Terminal | Command | Purpose |
+|---|---|---|
+| 1 | `./scripts/sim.sh` | Baylands and the original X500 |
+| 2 | `~/Downloads/QGroundControl-x86_64.AppImage` | Optional ground station |
+| 3 | `./scripts/pose.sh agent` | PX4 DDS agent |
+| 4 | `source scripts/env.sh && /usr/bin/python3 scripts/field.py spawn` | Seven reference objects, exits after verification |
+| 5 | `./scripts/view.sh` | Native RGB preview and ROS bridge |
+| 6 | `./scripts/depth.sh` | Attach or check the depth sensors and bridge depth |
+| 7 | `./scripts/register_depth.sh --headless` | Align depth to RGB |
+| 8 | `./scripts/detect.sh --track` | YOLOX and ByteTrack preview |
+| 9 | `./scripts/localization.sh --headless` | Camera-relative measurements |
+| 10 | `./scripts/pose.sh` | Synchronized PX4 pose |
+| 11 | `./scripts/world.sh` | Transform measurements to Baylands |
+| 12 | `./scripts/filter.sh` | Filtered points, uncertainty and velocity |
+| 13 | `./scripts/geographic.sh` | Simulated geographic fixes for the optional panel |
+| 14 | `./scripts/rviz.sh --panel --truth` | RViz, geographic table and field reference |
+| 15 | `source scripts/env.sh && ros2 topic echo /localization/diagnostics --once` | Check data arrival |
+
+Use `./scripts/rviz.sh` alone for estimates. Use `--markers-only` without
+`--panel` when running without a display. On a desktop, use the mouse wheel
+to zoom, left drag to orbit and middle drag to pan. Hide Displays to reclaim
+space. Scroll the table on smaller windows. Close RViz or use Ctrl+C in its
+terminal to stop the display group. Leave the other components running.
+
+### Data flow and interpretation
+
+```text
+RGB + registered depth + tracked pixels -> camera points
+camera points + PX4 pose -> world points -> Kalman filter -> RViz and panel
+                               |-> simulated WGS84 -> panel
+                               |-> validator <- Gazebo field meshes and poses
+PX4 pose + camera calibration -> RViz       |-> RViz reference layer only
+```
+
+All topic names below start with /localization/. The inputs use
+px4_camera_interfaces/msg types with sensor-data QoS. The four marker outputs
+use reliable, volatile visualization_msgs/msg/MarkerArray.
+
+| Topic | Type | Role |
+|---|---|---|
+| drone_pose | DronePose | Body pose at RGB exposure |
+| objects/filtered | FilteredObjectArray | Tracked points and covariance |
+| objects/geographic | GeographicObjectArray | Raw simulated coordinates matched by header and ID |
+| objects/world | WorldObjectArray | Raw measurements for comparison |
+| airframe | MarkerArray | X500 body, rotors, body and optical axes, RGB field of view |
+| markers | MarkerArray | Position, class, ID, uncertainty and velocity |
+| trajectories | MarkerArray | Recent accepted filtered positions |
+| ground_truth | MarkerArray | Optional independent surface hits and raw errors |
+| diagnostics | diagnostic_msgs/msg/DiagnosticArray | Pose and filter availability at 1 Hz |
+
+The fixed frame is baylands_enu (east, north, up). The X500 body axes point
+forward, left and up. Optical axes point right, down and forward. Red, green
+and blue arrows indicate X, Y and Z. The cyan camera outline starts at the
+calibrated lens offset rotated with the drone. Its width at 3 m is
+3 × image width / focal length in pixels. Height follows the same rule.
+The 3 m length is a drawing choice, independent of sensing range.
+
+The small green point is a filtered visible-surface estimate. The raised
+sphere (person) or cube (vehicle) and ID are labels, not measured dimensions.
+Yellow ~ indicates prediction. Red ! indicates a rejected observation.
+A velocity arrow extends from p to p + v × 1 second for valid speeds of at
+least 0.15 m/s. Paths retain up to 120 accepted samples or six seconds,
+breaking after gaps over 0.6 s. The transparent ellipsoid extends two standard
+deviations along each principal covariance axis. The table shows east-axis
+standard deviation, course clockwise from north and raw simulated WGS84
+ellipsoidal height. A dash means unavailable or unmatched.
+
+Blue marks the independent mesh hit from the validator. Orange connects it
+to the **raw** measurement from that exposure. The label gives the straight-line
+distance in centimetres. It is not the error of the green filtered point.
+The validator waits for matching poses, so its layer can lag live estimates.
+Only the seven named field models are supported for reference. Other tracked
+objects can still appear as estimates. Unmatched objects get no invented truth.
+
+### Implementation and checks
+
+- config/localization.rviz stores the grid, axes, layers and starting view.
+- scripts/rviz.sh manages the display processes and options.
+- src/px4_geolocation/package.xml declares the runtime dependencies.
+- In src/px4_geolocation/px4_geolocation, markers.py builds geometry,
+  tracks history and deletes expired IDs. visualization_node.py handles ROS
+  and diagnostics. geo_panel.py renders the scrollable PyQt5 table.
+  validation_node.py adds a separate display-only mode to the CSV evaluator.
+- src/px4_geolocation/test/test_markers.py tests camera rotation, uncertainty,
+  ID handling, trails, deletion, reference errors and geographic matching.
+- reports/milestone8/visualization.png records the resized windows together.
+  GEOLOCATION.md maintains this guide and checklist.
+
+All three packages built. 136 tests passed with three protobuf deprecation
+warnings. A private disarmed Baylands SITL run showed "Pose live / Tracks 7 active"
+with four people and three vehicles. Moving the field pickup produced a trail
+over one metre and velocity markers. Stopping inputs cleared the scene and
+table. Explicit deletes handle missing IDs and a two-second marker lifetime
+covers publisher loss. A resized preview showed 30.1 display FPS and 15.0 Hz
+YOLO inference at 1280×960 in one sample. This is not a throughput benchmark.
+A separate four-second static CSV check scored 147/147 detections with
+18.9 cm mean raw 3D surface error and 28.0 cm at the 95th percentile.
+This short check does not characterize moving-target accuracy.
+
+If the grid is empty, check diagnostics, the agent, pose health, tracking and
+the filter. Check that all terminals share ROS_DOMAIN_ID. For missing geographic
+values check geographic.sh and matching timestamps. For missing blue points
+check --truth, field names, Gazebo partition and cached meshes. The existing
+hatchback texture warnings did not prevent mesh scoring. In a small window
+labels can overlap, so zoom or use the table. If headless, omit the panel.
+
+See the [ROS 2 Jazzy Marker definition](https://github.com/ros2/common_interfaces/blob/jazzy/visualization_msgs/msg/Marker.msg)
+for namespaces, IDs, deletion and lifetime.
