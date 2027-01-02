@@ -33,6 +33,8 @@ class Tracking:
         self.pending_header = self.completed = None
         self.results = deque()
         self.last_stamp = None
+        self.sent_at = 0.0
+        self.submitted = None
         self.hz = 0.0
 
     def start(self, image):
@@ -50,6 +52,8 @@ class Tracking:
         self.tracker.tracks.clear()
         self.pending_header = self.completed = None
         self.results.clear()
+        self.sent_at = 0.0
+        self.submitted = None
         self.hz = 0.0
         self.last_stamp = None
 
@@ -62,6 +66,27 @@ class Tracking:
         if self.last_stamp is not None and stamp < self.last_stamp:
             self.pause()
         self.last_stamp = stamp
+        self.collect(stamp)
+        if not self.worker.is_alive():
+            raise RuntimeError('YOLO worker stopped')
+        # Only overwrite shared pixels after the previous inference has completed.
+        if not self.busy and (header is None or stamp != self.submitted):
+            np.copyto(self.frame, image)
+            self.pending_header = header
+            self.sent_at = time.monotonic()
+            self.submitted = stamp
+            self.pipe.send(stamp)
+            self.busy = True
+        now = time.monotonic()
+        while self.results and now - self.results[0] > 2:
+            self.results.popleft()
+        self.hz = ((len(self.results)-1) / (self.results[-1]-self.results[0])
+                   if len(self.results) >= 2 else 0.0)
+        return self.tracker.visible(stamp, image.shape[1], image.shape[0])
+
+    def collect(self, stamp):
+        """Drain a finished measurement independently of the next camera frame."""
+        self.completed = None
         if self.pipe.poll():
             try:
                 result = self.pipe.recv()
@@ -72,27 +97,16 @@ class Tracking:
             if self.discard_pending:
                 self.discard_pending = False
             elif result[0] != 'ready' and result[0] <= stamp:
+                self.results.append(time.monotonic())
+                if self.pending_header is not None and (
+                        stamp-result[0] > .35 or time.monotonic()-self.sent_at > .35):
+                    return
                 self.tracker.update(result[2], result[0])
                 # Only emit measurements at the actual inference time. Keep the
                 # nanosecond header rather than converting a float back to ROS time.
-                if self.pending_header is not None and stamp-result[0] <= .35:
-                    tracks = self.tracker.visible(result[0], image.shape[1], image.shape[0])
+                if self.pending_header is not None:
+                    tracks = self.tracker.visible(result[0], self.frame.shape[1], self.frame.shape[0])
                     self.completed = self.pending_header, result[2], tracks
-                self.results.append(time.monotonic())
-        if not self.worker.is_alive():
-            raise RuntimeError('YOLO worker stopped')
-        # Only overwrite shared pixels after the previous inference has completed.
-        if not self.busy:
-            np.copyto(self.frame, image)
-            self.pending_header = header
-            self.pipe.send(stamp)
-            self.busy = True
-        now = time.monotonic()
-        while self.results and now - self.results[0] > 2:
-            self.results.popleft()
-        self.hz = ((len(self.results)-1) / (self.results[-1]-self.results[0])
-                   if len(self.results) >= 2 else 0.0)
-        return self.tracker.visible(stamp, image.shape[1], image.shape[0])
 
     def close(self):
         if self.worker is None:
