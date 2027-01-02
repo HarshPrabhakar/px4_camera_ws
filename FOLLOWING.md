@@ -1,7 +1,7 @@
 # Pilot-controlled visual following · simulation checklist
 
 - [x] 11. Short-term visual person ID recovery
-- [ ] 12. Integrate perception without simulator target data
+- [x] 12. Integrate perception without simulator target data
 - [ ] 13. Pilot selection and lock
 - [ ] 14. Camera alignment
 - [ ] 15. Shadow-mode altitude and separation
@@ -11,8 +11,8 @@
 - [ ] 19. Pilot dashboard
 - [ ] 20. Acceptance and documentation
 
-**Restart checkpoint.** Milestone 11 ends here. Wait for explicit approval
-before Milestone 12. No flight commands were issued. Start from this file,
+**Restart checkpoint.** Milestone 12 ends here. Wait for explicit approval
+before Milestone 13. Read `/perception/people` for pilot selection. No flight commands were issued. Start from this file,
 README.md, GEOLOCATION.md and the approved project prompt. Check Git status
 and active publishers before continuing. No identity is persisted to disk.
 
@@ -167,3 +167,77 @@ AI pause, bounded memory and weak measurements. No flight was tested.
 - scripts/check_recovery.py reproduces the CSV and isolated camera experiment.
 - reports/milestone11/recovery.csv records the controlled outcomes.
 - README.md updates the usage summary. FOLLOWING.md holds this checkpoint.
+
+## Milestone 12 · Measured people without simulator target poses
+
+The launch starts `scripts/perception.sh` once. It passes the existing rig to
+`perception.py`. The node joins these streams at the original RGB exposure
+(exact simulation nanoseconds), then matches unique positive track IDs.
+Types below belong to `px4_camera_interfaces/msg` unless otherwise indicated.
+
+| Topic | Type | Frame and use |
+|---|---|---|
+| /perception/tracks | CameraBoxArray | x500_front_optical, measured RGB boxes in pixels |
+| /camera/depth_registered/image_raw | sensor_msgs/msg/Image | x500_front_optical, 1280×960 32FC1 axial metres |
+| /localization/objects/camera | CameraObjectArray | x500_front_optical, right/down/forward metres |
+| /localization/drone_pose | DronePose | px4_local_enu, local vehicle pose and reference |
+| /localization/objects/world | WorldObjectArray | baylands_enu, east/north/up metres |
+| /localization/objects/filtered | FilteredObjectArray | baylands_enu, filtered metres and velocity in m/s |
+| /perception/people (output) | PersonObservationArray | baylands_enu, status, pose, measured people and optional candidate ID |
+
+All seven new node endpoints use best effort, volatile, keep last 2
+([Jazzy QoS](https://github.com/ros2/ros2_documentation/blob/jazzy/source/Concepts/Intermediate/About-Quality-of-Service-Settings.rst)).
+Each input also has a 12-message matching buffer. Missing samples can prevent a join.
+`join_age_ms` measures first local receipt to arrival of the final matching input.
+It excludes upstream latency. Reject at 350 ms local age or over 350 ms behind
+the latest observed stamp. A 50 ms timer clears stalled data. Consumers need
+their own timeout because best-effort messages can be dropped.
+
+For each person, repeat the central depth check and compare the camera result
+and transformed world point (0.1 mm numerical tolerance). At pixel (640,480)
+with depth 5 m the optical point is (0,0,5). With coincident origins and identity
+body rotation, adding the mount gives (5.120,0.030,0.002) m in Baylands.
+This is a visible surface point. Require healthy pose, valid reference, pose
+interpolation gap ≤100 ms, a current measured filter update (age zero), no
+rejected outlier and positive definite position covariance with largest
+principal standard deviation ≤0.25 m. The timing and uncertainty limits are
+initial simulation settings. They do not establish positioning accuracy.
+
+Only SINGLE yields a nonzero `single_candidate_id`. NO_PERSON, MULTIPLE and
+INCOMPLETE leave it zero even if some observations are usable. AI_OFF,
+INVALID_FRAME, INVALID with a reason, CLOCK_RESET and STALE clear all people.
+Never carry an ID across a reset. This is a candidate only. No lock or flight commands.
+
+### Run and verify
+
+From ~/px4_camera_ws build once with `./scripts/build.sh`. In separate terminals run
+
+1. `./scripts/sim.sh` and wait for the existing X500 camera.
+2. `./scripts/geolocation.sh` (includes the new node).
+3. `source scripts/env.sh && /usr/bin/python3 scripts/traffic.py --near --cars 0 --people 1 --pace 0.4`
+4. `source scripts/env.sh && ros2 topic echo /perception/people --qos-reliability best_effort --field single_candidate_id`
+
+Expect a positive ID only while one measured person meets every check.
+For zero IDs, echo the status field instead. For persistent STALE, check
+`ros2 topic echo /localization/health --once` and compare all six header
+stamps. For INCOMPLETE inspect depth coverage and filter state. On missing
+interfaces rebuild and source scripts/env.sh in a fresh terminal.
+For rollback stop the geolocation launch with Ctrl+C and restart with
+`./scripts/geolocation.sh perception:=false`. This also removes the extra
+full-resolution depth subscription. Leave the simulator running.
+
+Offline checks from the workspace root
+
+```bash
+./scripts/test.sh
+source scripts/env.sh
+/usr/bin/python3 scripts/check_geolocation.py
+```
+
+Three packages built. 190 tests passed with three warnings. The isolated
+[rosbag2](https://github.com/ros2/rosbag2/blob/jazzy/README.md) check stopped
+the camera fixture before replaying RGB, depth and a known vehicle pose.
+With no evaluator or target poses, both passes produced SINGLE (2 then 4),
+cleared after input loss and recovered across rewind. Startup also briefly
+reported STALE while waiting for synchronized data. IDs vary by run.
+This verifies replay only. Live PX4 timing and pilot selection remain untested.
