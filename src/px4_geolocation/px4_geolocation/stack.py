@@ -22,8 +22,10 @@ STREAMS = {
 
 
 def plan(cfg):
+    if isinstance(cfg, dict):
+        cfg = {'person_memory': 2.5, **cfg}
     flags = {'headless', 'agent', 'rviz', 'panel', 'truth'}
-    limits = {'sync_ms': (0, 20), 'confidence': (0.000001, 1),
+    limits = {'person_memory': (0, 5), 'sync_ms': (0, 20), 'confidence': (0.000001, 1),
               'stale_seconds': (.5, 60), 'measurement_std': (.001, 10)}
     keys = flags | limits.keys() | {'device', 'mode', 'switch_axis'}
     if not isinstance(cfg, dict) or set(cfg) != keys:
@@ -35,6 +37,8 @@ def plan(cfg):
         value = cfg[key]
         if type(value) not in (float, int) or not math.isfinite(value) or not low <= value <= high:
             raise ValueError(f'{key} must be between {low} and {high}')
+    if 0 < cfg['person_memory'] < .35:
+        raise ValueError('person_memory must be zero or at least 0.35 s')
     mode, axis = cfg['mode'], cfg['switch_axis']
     if mode not in ('live', 'console', 'replay') or cfg['device'] not in ('auto', 'gpu', 'cpu'):
         raise ValueError('Use live, console or replay and device auto, gpu or cpu')
@@ -52,6 +56,7 @@ def plan(cfg):
     jobs['registration'] = ['register_depth.sh', '--headless', '--sync-ms', str(cfg['sync_ms'])]
     if mode != 'console':
         jobs['detector'] = ['detect.sh', '--track', '--device', cfg['device'],
+                            '--person-memory', str(cfg['person_memory']),
                             '--confidence', str(cfg['confidence']), *hidden]
         if mode == 'live' and axis is not None:
             jobs['detector'] += ['--switch-axis', str(axis)]
