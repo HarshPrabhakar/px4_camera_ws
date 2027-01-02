@@ -6,6 +6,23 @@ are provided by system Python 3.12, ROS Jazzy, gz.transport13, gz.msgs10,
 OpenCV and NumPy. Scripts disable user Python packages locally to avoid
 the installed NumPy mismatch. Run scripts from ~/px4_camera_ws in Bash.
 
+## Unified geolocation
+
+From this workspace, build once with `./scripts/build.sh`. Start
+`./scripts/sim.sh` in one terminal and wait for the Baylands X500. In a
+second terminal run `./scripts/geolocation.sh`. In a third terminal run
+`source scripts/env.sh && /usr/bin/python3 scripts/traffic.py --near`
+for moving targets. Start QGroundControl separately if desired.
+
+If the desktop console already runs **Start vision stack**, use
+`./scripts/geolocation.sh mode:=console` instead. Append `agent:=false`
+when you already have the DDS agent. Avoid starting duplicate components.
+Ctrl+C in the geolocation terminal closes its processes and leaves the
+external simulator, console and QGroundControl alone.
+
+See the [integration guide](GEOLOCATION.md#milestone-10--unified-geolocation)
+for settings, diagnostics, recording, replay and tests.
+
 ## Desktop console
 
 Run `./scripts/console.sh` or choose **Open PX4 Camera Console** in VS Code
