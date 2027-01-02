@@ -165,9 +165,25 @@ def main():
     signal.signal(signal.SIGTERM, stop)
     try:
         for key, topic, kind in [('tracks', '/perception/tracks', CameraBoxArray),
-                                 ('depth', OUTPUT, Image), ('info', '/camera/rgb/camera_info', CameraInfo),
-                                 ('rgb', TOPICS['rgb'], Image)]:
+                                 ('depth', OUTPUT, Image), ('info', '/camera/rgb/camera_info', CameraInfo)]:
             node.create_subscription(kind, topic, lambda msg, k=key: receive(k, msg), qos)
+        # Headless XYZ requires only boxes, registered Z and CameraInfo.
+        # Avoid deserializing full RGB frames until an overlay consumer appears.
+        rgb_sub = None
+
+        def update_preview():
+            nonlocal rgb_sub, images
+            needed = not args.headless or view.get_subscription_count() > 0
+            if needed and rgb_sub is None:
+                rgb_sub = node.create_subscription(Image, TOPICS['rgb'], lambda m: receive('rgb', m), qos)
+            elif not needed and rgb_sub is not None:
+                node.destroy_subscription(rgb_sub)
+                rgb_sub = None
+                images = ExactFrames(('rgb', 'objects'))
+
+        update_preview()
+        if args.headless:
+            node.create_timer(.25, update_preview)
         while not stopping and rclpy.ok():
             rclpy.spin_once(node, timeout_sec=.05)
             if opened and (cv2.waitKey(1) & 255 in (27, ord('q')) or
