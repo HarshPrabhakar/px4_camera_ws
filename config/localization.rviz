@@ -1,0 +1,90 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+    Help Height: 0
+    Property Tree Widget:
+      Expanded: []
+      Splitter Ratio: 0.56
+Visualization Manager:
+  Class: ""
+  Enabled: true
+  Name: root
+  Global Options:
+    Background Color: 14; 24; 39
+    Fixed Frame: baylands_enu
+    Frame Rate: 30
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Ground  •  1 m
+      Enabled: true
+      Color: 93; 119; 153
+      Alpha: 0.32
+      Plane: XY
+      Cell Size: 1
+      Plane Cell Count: 60
+      Reference Frame: <Fixed Frame>
+    - Class: rviz_default_plugins/Axes
+      Name: World ENU
+      Enabled: true
+      Length: 1.5
+      Radius: 0.021
+      Reference Frame: <Fixed Frame>
+    - Class: rviz_default_plugins/MarkerArray
+      Name: X500 and RGB FOV
+      Enabled: true
+      Topic:
+        Value: /localization/airframe
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Estimates and velocity
+      Enabled: true
+      Topic:
+        Value: /localization/markers
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Measured paths
+      Enabled: true
+      Topic:
+        Value: /localization/trajectories
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Reference and error
+      Enabled: true
+      Topic:
+        Value: /localization/ground_truth
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+    - Class: rviz_default_plugins/TF
+      Name: Inspect TF frames
+      Enabled: false
+      Show Names: true
+      Show Arrows: false
+      Marker Scale: 0.4
+  Tools:
+    - Class: rviz_default_plugins/Interact
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+    - Class: rviz_default_plugins/FocusCamera
+    - Class: rviz_default_plugins/Measure
+  Value: true
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Name: Baylands
+      Distance: 21.5
+      Focal Point: {X: 8, Y: 0, Z: 0.45}
+      Pitch: 0.86
+      Yaw: 4.55
+      Near Clip Distance: 0.01
+      Target Frame: <Fixed Frame>
+    Saved: []
+Window Geometry:
+  Width: 1180
+  Height: 740
+  X: 24
+  Y: 36
+  Hide Left Dock: false
+  Hide Right Dock: true
