@@ -1,0 +1,13 @@
+# Used by scripts/geolocation.sh. Override mode and headless on the command line.
+mode: live                 # live, console, replay
+headless: false
+agent: true                # false when pose.sh agent is already running
+device: auto               # auto, gpu, cpu
+confidence: 0.50
+switch_axis: null          # optional joystick axis for live detection
+sync_ms: 17                # maximum RGB/depth skew
+stale_seconds: 2.0         # diagnostic timeout in host time
+measurement_std: 0.045      # metres
+rviz: true
+panel: true
+truth: false               # optional field mesh evaluation, simulation only
