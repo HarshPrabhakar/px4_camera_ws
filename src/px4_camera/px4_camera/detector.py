@@ -83,6 +83,8 @@ def main():
     parser.add_argument('--source', choices=['ros', 'gazebo'], default='ros')
     parser.add_argument('--publish-raw', action='store_true',
                         help='Also bridge the selected Gazebo frames to /camera/image_raw')
+    parser.add_argument('--person-memory', type=float, default=2.5, metavar='SECONDS',
+                        help='Visual person recovery window (0.35–5 seconds, 0 for legacy ByteTrack)')
     parser.add_argument('--track', action='store_true', help='Async ByteTrack with per-session IDs')
     parser.add_argument('--switch', nargs='?', const='/dev/input/js0', metavar='DEVICE',
                         help='Learn an unused controller switch for AI on/off (default js0)')
@@ -92,6 +94,8 @@ def main():
     parser.add_argument('--confidence', type=float, default=.50)
     parser.add_argument('--headless', action='store_true', help='Publish without a window')
     args = parser.parse_args(rclpy.utilities.remove_ros_args()[1:])
+    if args.person_memory != 0 and not .35 <= args.person_memory <= 5:
+        parser.error('Use --person-memory 0 or a value from 0.35 to 5 seconds')
     if not 0 < args.confidence <= 1:
         parser.error('confidence must be above 0 and at most 1')
     if args.publish_raw and args.source != 'gazebo':
@@ -107,7 +111,7 @@ def main():
     cv2.setNumThreads(4)
     if args.track:
         from .tracking import Tracking
-        model = Tracking(args.model, args.device, args.confidence)
+        model = Tracking(args.model, args.device, args.confidence, args.person_memory)
     else:
         model = Yolo(args.model, args.device)
     rate = FrameRate()
@@ -133,6 +137,12 @@ def main():
     def publish_measurement(measured, shape):
         if measured is not None:
             header, boxes, confirmed = measured
+            if enabled and args.track and args.person_memory:
+                if model.tracker.ambiguous:
+                    node.get_logger().warning(f'AMBIGUOUS — IDs withheld {sorted(model.tracker.ambiguous)}',
+                                              throttle_duration_sec=1.)
+                if model.tracker.recovered:
+                    node.get_logger().info(f'RECOVERED visual IDs {sorted(model.tracker.recovered)}')
             # Tracking uses weaker candidates internally for association.
             if raw_boxes.get_subscription_count():
                 strong = [box for box in boxes if box[1] >= args.confidence]
@@ -168,6 +178,9 @@ def main():
             backend = f'AI ON {backend}' if enabled else 'AI OFF'
         summary = annotate(image, detections, rate.update(time.monotonic()),
                            backend, model.hz if enabled and args.track else None)
+        if enabled and args.track and args.person_memory and model.tracker.ambiguous:
+            cv2.putText(image, 'AMBIGUOUS - ID withheld', (18, 90), 0, .75,
+                        (0, 185, 255), 2, cv2.LINE_AA)
         if output.get_subscription_count():
             result = Image(header=msg.header, width=msg.width, height=msg.height,
                            encoding='bgr8', step=msg.width * 3)
