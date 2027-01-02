@@ -25,6 +25,7 @@ class Track:
     def __init__(self, identity, detection, now, confirmed):
         self.confirmed = confirmed
         self.identity = identity
+        self.observation = detection
         self.label, self.score, box = detection
         self.seen = self.time = now
         self.lost = False
@@ -45,6 +46,7 @@ class Track:
         self.time = now
 
     def correct(self, detection, now):
+        self.observation = detection
         self.label, self.score, box = detection
         self.kf.correct(measurement(box))
         self.confirmed = True
@@ -88,19 +90,25 @@ class ByteTracker:
         self.next_id = 1
         self.last = None
 
+    def match_strong(self, active, strong, now):
+        return associate(active, strong, now, .2, True)
+
+    def lifetime(self, track):
+        return self.buffer
+
     def update(self, detections, now):
         first = self.last is None or now < self.last
         if first:
             self.tracks.clear()
         self.last = now
-        self.tracks = [t for t in self.tracks if now - t.seen <= self.buffer]
+        self.tracks = [t for t in self.tracks if now - t.seen <= self.lifetime(t)]
         for track in self.tracks:
             track.predict(now)
         strong = [d for d in detections if d[1] >= self.threshold]
         weak = [d for d in detections if .1 <= d[1] < self.threshold]
         active = [t for t in self.tracks if t.confirmed]
         tentative = [t for t in self.tracks if not t.confirmed]
-        unmatched, new = associate(active, strong, now, .2, True)
+        unmatched, new = self.match_strong(active, strong, now)
         # Weak boxes can rescue an active ID, never create or revive one.
         missing, _ = associate([t for t in unmatched if not t.lost], weak, now, .5, False)
         for track in missing:
