@@ -14,6 +14,8 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/WorldObjectArray.msg"
   "msg/GeographicObject.msg"
   "msg/GeographicObjectArray.msg"
+  "msg/FilteredObject.msg"
+  "msg/FilteredObjectArray.msg"
   DEPENDENCIES std_msgs geometry_msgs)
 ament_export_dependencies(rosidl_default_runtime)
 ament_package()
