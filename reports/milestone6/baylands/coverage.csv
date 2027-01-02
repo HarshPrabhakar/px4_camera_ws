@@ -1,0 +1,5 @@
+group,detections,matched,scored,invalid_fraction,switches_within_1s,all_id_changes
+overall,854,854,854,0.0,0,0
+baylands,854,854,854,0.0,0,0
+people,488,488,488,0.0,0,0
+vehicles,366,366,366,0.0,0,0
