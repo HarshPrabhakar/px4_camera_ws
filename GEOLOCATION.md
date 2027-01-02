@@ -7,7 +7,7 @@
 - [x] 2. Camera-relative 3D measurements from tracked detections
 - [x] 3. Time-aligned drone pose
 - [x] 4. World coordinates
-- [ ] 5. WGS84 coordinates
+- [x] 5. WGS84 coordinates
 - [ ] 6. Independent ground-truth evaluation
 - [ ] 7. Filtering and velocity
 - [ ] 8. RViz2 and visualization
@@ -455,3 +455,102 @@ origin. If the array is empty, check the AI switch and visible targets.
 
 See [PX4 VehicleLocalPosition](https://docs.px4.io/main/en/msg_docs/VehicleLocalPosition)
 and [ROS 2 TF2 Python](https://github.com/ros2/geometry2/tree/jazzy/tf2_ros_py).
+
+## Milestone 5 — simulated WGS84 object coordinates
+
+Prepare the workspace from Ubuntu Bash. The setup script uses an installed
+PyProj when available. Otherwise it downloads Ubuntu's python3-pyproj package
+using apt and extracts it under build/geographic_deps. It requires system
+PROJ libraries and data, already present on the tested Ubuntu machine.
+No sudo or system pip installation is used. Repeat setup after cleaning build/.
+
+```bash
+cd ~/px4_camera_ws
+./scripts/setup_geographic.sh
+./scripts/build.sh
+./scripts/test.sh
+```
+
+Run terminals 1–10 from Milestone 4. Keep the same world, X500 and detector.
+Use the following additional terminals in the workspace.
+
+| Terminal | Command |
+|---|---|
+| 11 | `./scripts/geographic.sh --precision 8` |
+| 12 | `source scripts/env.sh && ros2 topic echo /localization/objects/geographic --once --qos-reliability best_effort` |
+| 13 | `source scripts/env.sh && /usr/bin/python3 scripts/check_geographic.py` |
+
+The node publishes each received frame and prints at most once per second.
+The precision flag accepts 0–10 decimal places for displayed degrees and
+defaults to 7. All published coordinates retain float64 precision. A sample
+from the disarmed simulation was `#6 car lat=37.41221449 lon=-121.99875180 h=38.536 m`.
+
+### Coordinate conventions
+
+```text
+/localization/objects/world       px4_camera_interfaces/msg/WorldObjectArray
+  → Baylands local ENU metres
+  → inverse topocentric conversion to Earth-centred Earth-fixed XYZ (EPSG:4978)
+  → WGS84 latitude, longitude and ellipsoidal height (EPSG:4979)
+/localization/objects/geographic  px4_camera_interfaces/msg/GeographicObjectArray
+```
+
+The shared SDF reader found latitude 37.412173071650805°, longitude
+−121.998878727967° and elevation 38 m in the PX4 Baylands world. The surface
+is EARTH_WGS84, axes ENU and omitted heading defaults to zero. Rotated worlds
+are rejected. Keep the running simulator and PX4_DIR on the same standard
+world definition. Runtime changes to the origin are not detected.
+
+Milestone 4 has already applied the PX4 local reference offset. Use only its
+baylands_enu positions here. Adding the drone position or GPS fix again would
+shift all observations. Inverse topocentric conversion rotates each ENU
+displacement into Earth-fixed axes and adds the origin's Earth-fixed position.
+PyProj uses always_xy for the geographic conversion, so longitude comes first
+internally. The ROS message names each axis explicitly.
+
+The SDF gives a simulated elevation without a geoid model. We use 38 m as
+the WGS84 ellipsoidal origin height, consistent with Gazebo Math LOCAL2.
+Altitude is simulated ellipsoidal height. It does not measure height above
+terrain or surveyed mean sea level. PX4's AMSL reference uses the common
+simulated elevation assumption from Milestone 4. No geoid correction is applied.
+
+The header retains the source ENU frame ID and exposure stamp for matching.
+The simulated flag and coordinate_reference identify the output coordinates.
+Each object retains its tracking ID, label, confidence and valid flag. Invalid
+points and untracked IDs carry NaN coordinates. A disabled detector produces
+an empty disabled array. Coordinates estimate visible surfaces. No target
+poses, duplicate inference or PX4 control messages enter this node.
+
+### Verification and troubleshooting
+
+The live checker compares exact timestamp pairs against Gazebo Math 7
+LOCAL2 using the identical ENU inputs. Its legacy LOCAL helper reverses
+horizontal signs. The 15-second test matched 156 frames and 1,092 valid
+samples across seven IDs. The largest numerical round-trip residual was
+3.16e-9 m. This quantifies numerical consistency only. Independent target
+accuracy evaluation belongs to Milestone 6. Median conversion and message
+construction time for seven synthetic points was 0.020 ms per array, excluding
+DDS transport, logging, inference and camera processing.
+
+If output is missing, check `ros2 topic hz /localization/objects/world` after
+sourcing scripts/env.sh. Enable tracking and keep targets within depth range.
+For missing PyProj rerun setup and source scripts/env.sh in existing terminals.
+For unknown message types rebuild and source the workspace. The test requires
+at least ten paired frames and a valid target. Use Ctrl+C to stop the node.
+
+### Files
+
+- scripts/setup_geographic.sh provides the local dependency, scripts/env.sh
+  exposes it and scripts/geographic.sh launches the new node.
+- GeographicObject.msg describes one tracked point. GeographicObjectArray.msg
+  groups the points by exposure and declares the simulated CRS. CMakeLists.txt
+  generates both ROS types.
+- world_geometry.py shares the validated SDF origin. geographic.py converts
+  coordinates and preserves metadata. geographic_node.py handles the ROS
+  subscription, publication and terminal precision.
+- package.xml declares PyProj and setup.py registers geographic_objects.
+- test_geographic.py covers geometry and message validation. scripts/check_geographic.py
+  checks the running pipeline against Gazebo Math. This guide records the results.
+
+See [PROJ topocentric conversion](https://proj.org/en/stable/operations/conversions/topocentric.html)
+and [PyProj Transformer](https://pyproj4.github.io/pyproj/stable/api/transformer.html).
